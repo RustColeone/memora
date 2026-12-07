@@ -23,7 +23,8 @@ jobs:
       fail-fast: false
       matrix:
         # windows-2022: node-gyp does not know Visual Studio 2026 (windows-latest) yet.
-        os: [windows-2022, macos-14, ubuntu-22.04]
+        # macos-15 (Apple silicon): GitHub retired the macos-14 runner (Dec 2026).
+        os: [windows-2022, macos-15, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
