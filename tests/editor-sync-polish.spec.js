@@ -124,6 +124,7 @@ test('server away is neutral, retry is single-flight, and last successful sync s
   await page.evaluate(() => { window.__calls = 0; OperationQueue.pullServerOperations = async () => { window.__calls++; if (__calls === 1) await new Promise(resolve => { window.__release = resolve; }); }; });
   await page.click('#syncRetry'); await expect(page.locator('#syncRetry')).toBeDisabled();
   expect(await page.evaluate(() => OperationQueue.processQueue() === OperationQueue._flight)).toBe(true);
+  await page.waitForFunction(() => typeof window.__release === 'function');
   await page.evaluate(() => __release()); await expect(page.locator('#syncServerState')).toHaveText('Synced');
   expect(await page.evaluate(() => __calls)).toBe(3);
   const last = await page.locator('#syncLastSuccess').textContent(); expect(last).not.toBe('Never');
