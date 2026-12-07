@@ -2,13 +2,11 @@
 import hashlib
 import json
 import os
-import sqlite3
 import sys
 import tempfile
 import threading
 import unittest
 import zipfile
-from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -94,12 +92,15 @@ class MaintenanceTests(unittest.TestCase):
         pulled, _ = self.service.handle_pull_operations(compact['snapshotId'], 'default')
         self.assertEqual(pulled['operations'][0]['clientOpId'], 'two')
 
-    def test_backup_restores_committed_wal_and_checksums_with_portable_paths(self):
+    def test_backup_has_committed_wal_records_and_checksums_but_no_server_secrets(self):
         self.push('one', 'backed up')
+        self.db.execute("INSERT INTO memos (id, description, created_at, updated_at) VALUES ('m1', 'in the wal', 1, 1)")
         (self.root / 'uploads/photo.jpg').write_bytes(b'original bytes')
+        (self.root / 'uploads/.thumbs/240').mkdir(parents=True)
+        (self.root / 'uploads/.thumbs/240/photo.jpg.jpg').write_bytes(b'cached thumbnail')
+        (self.root / 'data/sync_auth.json').write_text('{"password": "secret"}')
         (self.root / 'data/memosystem.db.bak_old').write_bytes(b'older recovery copy')
-        archive, _ = BackupService().handle_download_backup(
-            '/unrelated/app', str(self.root / 'data'), str(self.root / 'uploads'), self.db, threading.RLock())
+        archive = BackupService().handle_portable_backup(self.db, str(self.root / 'uploads'), threading.RLock())
         try:
             with zipfile.ZipFile(archive) as zf:
                 manifest = json.loads(zf.read('manifest.json'))
@@ -107,15 +108,34 @@ class MaintenanceTests(unittest.TestCase):
                     content = zf.read(item['path'])
                     self.assertEqual(len(content), item['size'])
                     self.assertEqual(hashlib.sha256(content).hexdigest(), item['sha256'])
-                self.assertEqual(zf.read('data/memosystem.db.bak_old'), b'older recovery copy')
-                self.assertFalse(any('..' in name or name.endswith(('-wal', '-shm')) for name in zf.namelist()))
-                restored = self.root / 'restored.db'
-                restored.write_bytes(zf.read('data/memosystem.db'))
-            with closing(sqlite3.connect(restored)) as con:
-                self.assertEqual(con.execute('PRAGMA quick_check').fetchone()[0], 'ok')
-                self.assertEqual(con.execute('SELECT COUNT(*) FROM operations').fetchone()[0], 1)
+                names = zf.namelist()
+                bundle = json.loads(zf.read('memosystem.json'))
+            self.assertEqual(sorted(names), ['manifest.json', 'memosystem.json', 'uploads/photo.jpg'])
+            self.assertEqual([m['id'] for m in bundle['memos']], ['m1'])
+            self.assertEqual(len(bundle['operations']), 1)
+            self.assertNotIn('secret', json.dumps(bundle))
         finally:
             archive.close()
+
+    def test_compaction_survives_logged_operations_without_data(self):
+        # A create or update logged with no data (or a field update with no
+        # field) comes back from the log with data None; compaction must
+        # still fold it into the snapshot instead of failing with a 500.
+        for op in ({'type': 'create', 'entryId': 'bare', 'clientOpId': 'c1', 'timestamp': 1},
+                   {'type': 'update', 'entryId': 'bare', 'clientOpId': 'c2', 'timestamp': 2},
+                   {'type': 'create', 'entryId': 'full', 'clientOpId': 'c3', 'timestamp': 3, 'data': {'description': 'kept'}},
+                   {'type': 'update', 'entryId': 'full', 'clientOpId': 'c4', 'timestamp': 4, 'field': 'category', 'value': 'Work'},
+                   {'type': 'addImage', 'entryId': 'full', 'clientOpId': 'c5', 'timestamp': 5},
+                   {'type': 'delete', 'entryId': 'bare', 'clientOpId': 'c6', 'timestamp': 6}):
+            self.store.append_operation(op, 'default')
+        result, status = self.service.handle_compact_operations({'keepDays': 0}, 'default')
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result['compactedCount'], 6)
+        entries = {e['id']: e for e in self.service.get_snapshot_for_variant('default')['entries']}
+        self.assertEqual(entries['full']['description'], 'kept')
+        self.assertEqual(entries['full']['category'], 'Work')
+        self.assertNotIn('images', entries['full'])
+        self.assertTrue(entries['bare']['deletedAt'])
 
 
 if __name__ == '__main__':

@@ -100,6 +100,7 @@ public class ImageInsightsPlugin extends Plugin {
     static final float MIN_FACE_SIZE = 0.08f;
     static final long STEP_TIMEOUT_MS = 20_000L;
     static final long STATUS_TIMEOUT_MS = 12_000L;
+    static final long CLOSE_WAIT_MS = 3_000L;
     static final long PREPARE_TIMEOUT_MS = 170_000L;
     static final String MODEL_ASSET = "models/image_embedder_v1.tflite";
     // On-demand tools work on a larger copy than background analysis.
@@ -156,22 +157,6 @@ public class ImageInsightsPlugin extends Plugin {
             Thread thread = new Thread(runnable, "Memora-image-tools");
             thread.setDaemon(true);
             return thread;
-        });
-    }
-
-    /** Reports whether the labeling and face models and the LiteRT runtime are usable. */
-    @PluginMethod
-    public void getStatus(PluginCall call) {
-        if (playServicesStatus() != ConnectionResult.SUCCESS) {
-            call.resolve(statusResult("unsupported", false));
-            return;
-        }
-        runControl(call, () -> {
-            ModuleAvailabilityResponse response = Tasks.await(
-                    installer().areModulesAvailable(labeler(), faceDetector()),
-                    STATUS_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-            boolean available = response.areModulesAvailable();
-            call.resolve(statusResult(available && runtimeReady ? "ready" : "missing", available));
         });
     }
 
@@ -747,6 +732,9 @@ public class ImageInsightsPlugin extends Plugin {
                     work.run();
                 } catch (Exception error) {
                     rejectFailure(call, error);
+                } catch (Throwable error) {
+                    // An Error escaping this thread would end the app.
+                    call.reject("Image analysis failed", CODE_INTERNAL);
                 }
             });
         } catch (RejectedExecutionException error) {
@@ -788,6 +776,7 @@ public class ImageInsightsPlugin extends Plugin {
 
     private ImageLabeler labeler() {
         synchronized (clientLock) {
+            ensureAlive();
             if (labeler == null) {
                 labeler = ImageLabeling.getClient(new ImageLabelerOptions.Builder()
                         .setConfidenceThreshold(LABEL_THRESHOLD)
@@ -799,6 +788,7 @@ public class ImageInsightsPlugin extends Plugin {
 
     private FaceDetector faceDetector() {
         synchronized (clientLock) {
+            ensureAlive();
             if (faceDetector == null) {
                 faceDetector = FaceDetection.getClient(new FaceDetectorOptions.Builder()
                         .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
@@ -813,6 +803,7 @@ public class ImageInsightsPlugin extends Plugin {
 
     private BarcodeScanner barcodeScanner() {
         synchronized (clientLock) {
+            ensureAlive();
             if (barcodeScanner == null) {
                 barcodeScanner = BarcodeScanning.getClient(new BarcodeScannerOptions.Builder()
                         .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
@@ -825,6 +816,7 @@ public class ImageInsightsPlugin extends Plugin {
     /** Accurate mode for blurring: smaller and turned faces matter more than speed. */
     private FaceDetector regionFaceDetector() {
         synchronized (clientLock) {
+            ensureAlive();
             if (regionFaceDetector == null) {
                 regionFaceDetector = FaceDetection.getClient(new FaceDetectorOptions.Builder()
                         .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
@@ -837,6 +829,7 @@ public class ImageInsightsPlugin extends Plugin {
 
     private TextRecognizer textRecognizer() {
         synchronized (clientLock) {
+            ensureAlive();
             if (textRecognizer == null) textRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
             return textRecognizer;
         }
@@ -844,6 +837,7 @@ public class ImageInsightsPlugin extends Plugin {
 
     private SubjectSegmenter subjectSegmenter() {
         synchronized (clientLock) {
+            ensureAlive();
             if (subjectSegmenter == null) {
                 subjectSegmenter = SubjectSegmentation.getClient(new SubjectSegmenterOptions.Builder()
                         .enableForegroundBitmap()
@@ -856,9 +850,15 @@ public class ImageInsightsPlugin extends Plugin {
 
     private ModuleInstallClient installer() {
         synchronized (clientLock) {
+            ensureAlive();
             if (installer == null) installer = ModuleInstall.getClient(getContext());
             return installer;
         }
+    }
+
+    /** Clients are never made again once the plugin is destroyed (they would never be closed). Call under clientLock. */
+    private void ensureAlive() {
+        if (destroyed) throw new IllegalStateException("Image tools are shutting down");
     }
 
     private int playServicesStatus() {
@@ -867,7 +867,9 @@ public class ImageInsightsPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
-        destroyed = true;
+        synchronized (clientLock) {
+            destroyed = true;   // from here the lazy getters refuse to make clients
+        }
         ExecutorService analysis = analysisExecutor;
         ExecutorService control = controlExecutor;
         ExecutorService tool = toolExecutor;
@@ -886,13 +888,37 @@ public class ImageInsightsPlugin extends Plugin {
             } catch (RejectedExecutionException ignored) {}
             analysis.shutdown();
         }
+        // The ML Kit clients are closed only after in-flight work has had a
+        // moment to finish (closing under a running process() call fails it).
+        // The wait happens off the main thread so onDestroy never blocks.
+        Thread closer = new Thread(() -> {
+            awaitQuietly(tool, CLOSE_WAIT_MS);
+            awaitQuietly(control, CLOSE_WAIT_MS);
+            awaitQuietly(analysis, CLOSE_WAIT_MS);
+            closeClients();
+        }, "Memora-insights-close");
+        closer.setDaemon(true);
+        closer.start();
+        super.handleOnDestroy();
+    }
+
+    private static void awaitQuietly(ExecutorService executor, long ms) {
+        if (executor == null) return;
+        try {
+            executor.awaitTermination(ms, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void closeClients() {
         synchronized (clientLock) {
-            if (labeler != null) labeler.close();
-            if (faceDetector != null) faceDetector.close();
-            if (barcodeScanner != null) barcodeScanner.close();
-            if (regionFaceDetector != null) regionFaceDetector.close();
-            if (textRecognizer != null) textRecognizer.close();
-            if (subjectSegmenter != null) subjectSegmenter.close();
+            closeQuietly(labeler);
+            closeQuietly(faceDetector);
+            closeQuietly(barcodeScanner);
+            closeQuietly(regionFaceDetector);
+            closeQuietly(textRecognizer);
+            closeQuietly(subjectSegmenter);
             labeler = null;
             faceDetector = null;
             barcodeScanner = null;
@@ -901,7 +927,11 @@ public class ImageInsightsPlugin extends Plugin {
             subjectSegmenter = null;
             installer = null;
         }
-        super.handleOnDestroy();
+    }
+
+    private static void closeQuietly(java.io.Closeable client) {
+        if (client == null) return;
+        try { client.close(); } catch (Throwable ignored) {}
     }
 
     interface ThrowingRunnable {

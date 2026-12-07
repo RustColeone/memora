@@ -22,9 +22,9 @@ test.describe('Server Sync settings', () => {
     await page.click('#hamburgerBtn');
     await page.click('#mobileSettingsBtn');
     await expect(page.locator('#settingsDlg')).toHaveAttribute('open', '');
-    // Memos and Finance fold their settings sections; Planner shows them open.
+    // Settings opens on its list (phones); tap the Server Sync row.
     const section = page.locator('#serverSyncSection');
-    if (await section.evaluate((el) => el.classList.contains('collapsed'))) await section.locator('h3').click();
+    if (await section.evaluate((el) => el.classList.contains('collapsed'))) await page.locator('#settingsDlg [data-settings-row="sync"]').click();
     return section.locator('.server-get-link');
   }
 

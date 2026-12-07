@@ -60,7 +60,7 @@ class SyncAuth:
             return True
         if not provided:
             return False
-        return hmac.compare_digest(str(provided), str(self._password))
+        return hmac.compare_digest(str(provided).encode('utf-8'), str(self._password).encode('utf-8'))  # bytes: str raises on non-ASCII
 
     # ── Short-lived upload tokens ──────────────────────────────────────────
     # <img> tags can't send the auth header, so image requests are authorised by
@@ -89,4 +89,4 @@ class SyncAuth:
             return False
         if exp < int(time.time()):
             return False
-        return hmac.compare_digest(sig, self._sign(exp))
+        return hmac.compare_digest(sig.encode('utf-8'), self._sign(exp).encode('utf-8'))

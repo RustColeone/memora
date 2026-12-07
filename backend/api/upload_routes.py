@@ -1,8 +1,42 @@
+import mimetypes
+
 from flask import Blueprint, jsonify, make_response, request, send_from_directory
 
 from services.thumbnails import get_or_create_thumbnail
 
 UPLOAD_COOKIE = 'memo_upload_token'
+# Uploaded files are never rewritten in place (a new upload gets a new name;
+# a restore writes the same bytes back), so the browser may keep them a day
+# without asking again; ETag/Last-Modified still answer a re-check. 'private':
+# they sit behind the sync password, so no shared cache may keep them.
+UPLOAD_MAX_AGE = 86400
+
+
+def _shows_inline(filename):
+    """Raster images, PDFs, audio and video open in the page; nothing else may
+    (an uploaded .html or .svg opened from the server's own address could run
+    script there)."""
+    kind = mimetypes.guess_type(filename)[0] or ''
+    if kind.startswith('image/'):
+        return 'svg' not in kind and 'xml' not in kind
+    return kind == 'application/pdf' or kind.startswith(('audio/', 'video/'))
+
+
+def protect_upload_response(response, filename):
+    """Headers for a file someone uploaded: the browser must not guess another
+    type, and anything that is not an image, PDF, audio or video downloads in a
+    sandbox instead of opening as a page. <img>, fetch() and the app's
+    readers are unaffected (they do not navigate to the file)."""
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    if not _shows_inline(filename):
+        response.headers['Content-Disposition'] = 'attachment'
+        response.headers['Content-Security-Policy'] = 'sandbox'
+    return response
+
+
+def cacheable(response):
+    response.headers['Cache-Control'] = 'private, max-age=%d' % UPLOAD_MAX_AGE
+    return response
 
 
 def files_authorized(ctx):
@@ -59,7 +93,7 @@ def create_upload_blueprint(ctx, app):
             thumb = get_or_create_thumbnail(app.config['UPLOAD_FOLDER'], filename, width)
             if thumb:
                 directory, rel = thumb
-                return send_from_directory(directory, rel)
-        return send_from_directory(app.config['UPLOAD_FOLDER'], filename)
+                return cacheable(protect_upload_response(send_from_directory(directory, rel, max_age=UPLOAD_MAX_AGE), rel))
+        return cacheable(protect_upload_response(send_from_directory(app.config['UPLOAD_FOLDER'], filename, max_age=UPLOAD_MAX_AGE), filename))
 
     return blueprint

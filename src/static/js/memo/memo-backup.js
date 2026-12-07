@@ -192,10 +192,53 @@
     return validateBackupSetManifest(manifest);
   }
 
+  // The backup_set record of one part's memosystem.json, or null for a
+  // standalone backup (a server export, or one made before sets existed).
+  async function readPartSet(file, JSZipCtor) {
+    var zip = await JSZipCtor.loadAsync(await preflightImportFile(file));
+    var envelopeFile = zip.file('memosystem.json');
+    if (!envelopeFile) return null;
+    var envelope;
+    try { envelope = JSON.parse(await envelopeFile.async('string')); }
+    catch (error) { throw new Error('Invalid memosystem.json in ' + file.name + ': ' + error.message); }
+    var set = envelope && envelope.backup_set;
+    return set && typeof set === 'object' ? set : null;
+  }
+
+  // Without a manifest, the parts themselves say whether the selection is a
+  // whole set: every part of each set must be there. Only a complete,
+  // unscoped selection may Replace.
+  async function describeLooseParts(selected, JSZipCtor) {
+    var sets = new Map(), scoped = false;
+    for (var i = 0; i < selected.length; i++) {
+      var set = await readPartSet(selected[i], JSZipCtor);
+      if (!set) continue;
+      if (set.scope) scoped = true;
+      var key = String(set.id);
+      if (!sets.has(key)) sets.set(key, { parts: set.parts, seen: new Set() });
+      var record = sets.get(key);
+      if (record.parts !== set.parts) record.parts = NaN;
+      record.seen.add(set.part);
+    }
+    var incomplete = Array.from(sets.values()).some(function (record) {
+      if (!Number.isSafeInteger(record.parts) || record.parts < 1 || record.seen.size !== record.parts) return true;
+      for (var n = 1; n <= record.parts; n++) if (!record.seen.has(n)) return true;
+      return false;
+    });
+    return scoped ? 'partial' : (incomplete ? 'incomplete' : null);
+  }
+
+  // Result: { dataFiles, manifest, mergeOnly } where mergeOnly is null (Replace
+  // allowed), 'partial' (the backup does not hold the whole library: made for
+  // some pages or dates, or files were missing) or 'incomplete' (parts of the
+  // set are not selected). Replace would delete everything outside the
+  // backup, so both restore as Merge only.
   async function preflightBackupSetSelection(files, JSZipCtor) {
     var selected = Array.prototype.slice.call(files || []);
     var manifests = selected.filter(function (file) { return /memoSystem-backup-00_manifest_/i.test(file.name || ''); });
-    if (!manifests.length) return { dataFiles: selected, manifest: null };
+    if (!manifests.length) {
+      return { dataFiles: selected, manifest: null, mergeOnly: await describeLooseParts(selected, JSZipCtor) };
+    }
     if (manifests.length !== 1) throw new Error('Select only one MemoSystem backup-set manifest');
     var manifestFile = manifests[0];
     var manifest = await readBackupSetManifest(manifestFile, JSZipCtor);
@@ -216,6 +259,7 @@
     // Verify all bytes and the embedded set identity before the first part is
     // allowed to mutate blobs or metadata. Process one file at a time so memory
     // remains bounded by the per-archive limit.
+    var partial = manifest.full_library === false || !!manifest.scope;
     for (var i = 0; i < manifest.parts.length; i++) {
       var record = manifest.parts[i];
       var file = byName.get(record.name);
@@ -234,10 +278,12 @@
       if (!set || set.id !== manifest.id || set.part !== record.part || set.parts !== manifest.parts.length) {
         throw new Error('Backup part identity does not match the selected manifest: ' + record.name);
       }
+      if (set.scope) partial = true;
     }
     return {
       dataFiles: manifest.parts.map(function (part) { return byName.get(part.name); }),
-      manifest: manifest
+      manifest: manifest,
+      mergeOnly: partial ? 'partial' : null
     };
   }
 

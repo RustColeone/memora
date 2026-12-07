@@ -53,7 +53,7 @@ class BackupRestoreTests(unittest.TestCase):
         app.register_blueprint(create_export_blueprint(SimpleNamespace(db=self.db, upload_folder=self.uploads, lock=threading.RLock())))
         self.client = app.test_client()
 
-    def post(self, content, fmt='json', mode='replace'):
+    def post(self, content, fmt='zip', mode='replace'):
         return self.client.post('/api/db/import', data={'file': (io.BytesIO(content), 'backup.'+fmt), 'format': fmt, 'mode': mode})
 
     def assert_original(self):
@@ -80,7 +80,7 @@ class BackupRestoreTests(unittest.TestCase):
     def test_invalid_late_section_does_not_commit_earlier_section(self):
         incoming = bundle('incoming')
         with patch('services.db_converter._import_planner', side_effect=ValueError('late section failure')):
-            response = self.post(json.dumps(incoming).encode())
+            response = self.post(archive(incoming))
         self.assertEqual(response.status_code, 400)
         self.assert_original()
 
@@ -130,7 +130,7 @@ class BackupRestoreTests(unittest.TestCase):
             service.reseat_snapshot_from_entries([], variant, 50)
             store.append_operation({'type': 'create', 'entryId': 'old', 'data': {'id': 'old'}, 'clientOpId': variant+'-receipt'}, variant)
         floors = {v: store.max_op_id(v) for v in ('default', 'finance', 'planner')}
-        response = self.post(json.dumps(bundle('restored')).encode())
+        response = self.post(archive(bundle('restored')))
         self.assertEqual(response.status_code, 200, response.data)
         for variant in floors:
             result, status = service.handle_pull_operations(floors[variant], variant)
@@ -141,47 +141,138 @@ class BackupRestoreTests(unittest.TestCase):
             self.assertIsNotNone(self.db.fetchone('SELECT * FROM operation_receipts WHERE variant=? AND client_op_id=?', [variant, variant+'-receipt']))
             self.assertLess(abs(result['serverTime'] - time.time()*1000), 2000)
 
-    def test_raw_restore_keeps_live_wal_and_other_thread_connections_coherent(self):
+    def test_database_files_and_look_alike_formats_are_refused(self):
         source_path = os.path.join(self.temp.name, 'source.db')
         source = Database(source_path)
         import_from_bundle(source, bundle('raw-restored'), 'replace')
         source.close()
         with open(source_path, 'rb') as reader:
             raw = reader.read()
-        self.assertEqual(self.post(raw, 'db', 'merge').status_code, 400)
-        self.assert_original()
-        ready, resumed = threading.Event(), threading.Event()
-        observations = []
-        def reader_thread():
-            try:
-                observations.append(self.db.fetchone('SELECT id FROM memos')[0])
-                ready.set()
-                resumed.wait(10)
-                observations.append(self.db.fetchone('SELECT id FROM memos')[0])
-            finally:
-                self.db.close()
-        worker = threading.Thread(target=reader_thread)
-        worker.start()
-        self.assertTrue(ready.wait(10))
-        try:
-            response = self.post(raw, 'db')
-            self.assertEqual(response.status_code, 200, response.data)
-            self.assertEqual(self.db.fetchone('SELECT id FROM memos')[0], 'raw-restored-memo')
-        finally:
-            resumed.set()
-            worker.join(10)
-        self.assertEqual(observations, ['original-memo', 'raw-restored-memo'])
-        self.assertEqual(self.db.fetchone('PRAGMA quick_check')[0], 'ok')
-        reopened = Database(os.path.join(self.temp.name, 'live.db'))
-        try:
-            self.assertEqual(reopened.fetchone('SELECT id FROM memos')[0], 'raw-restored-memo')
-        finally:
-            reopened.close()
-
-    def test_unrelated_and_corrupt_raw_files_do_not_replace_live_database(self):
-        for raw in (b'not sqlite', b'SQLite format 3\x00'+b'\x00'*4096):
-            self.assertEqual(self.post(raw, 'db').status_code, 400)
+        message = 'This is a database file, not a backup. Restore a backup made with Export backup.'
+        for content, fmt in ((raw, 'db'), (raw, 'zip'), (b'SQLite format 3\x00' + b'\x00' * 4096, 'db'), (b'not sqlite', 'db')):
+            response = self.post(content, fmt)
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.get_json()['error'], message)
             self.assert_original()
+        for content, fmt in ((json.dumps(bundle('json-dump')).encode(), 'json'), (b'random bytes', 'bin')):
+            response = self.post(content, fmt)
+            self.assertEqual(response.status_code, 400)
+            self.assertIn('not a backup', response.get_json()['error'])
+            self.assert_original()
+        for fmt in ('json', 'db', 'unknown'):
+            response = self.client.get('/api/db/export?format=' + fmt)
+            self.assertEqual(response.status_code, 400)
+            self.assertNotEqual(response.mimetype, 'application/octet-stream')
+
+
+def complete_bundle(prefix):
+    """Everything the app's exportBundle() writes, in its format."""
+    return {
+        'version': 1,
+        'memos': [{'id': prefix+'-note', 'description': 'note', 'ts': 1000, 'updatedAt': '2026-01-01T00:00:00.000Z',
+                   'images': ['/uploads/2026-01-01/a.jpg'], 'imageMeta': {'uploads/2026-01-01/a.jpg': {'w': 4}}, 'safe': True},
+                  {'id': prefix+'-open', 'description': 'not safe', 'ts': 1000}],
+        'finance': [{'id': prefix+'-buy', 'description': 'lunch', 'ts': 1000, 'sheet': 'Company', 'total': 9.5, 'tax': '8.25%',
+                     'store': 'Cafe', 'paidWith': 'Card', 'notes': 'team', 'imageMeta': {'k': {'x': 1}}}],
+        'planner': [{'id': prefix+'-todo', 'kind': 'todo', 'title': 'call', 'ts': 1000}],
+        'docs': {'vault': [{'id': prefix+'-v1', 'kind': 'item', 'cipher': 'opaque==', 'ts': 1000}],
+                 'contacts': [{'id': prefix+'-c1', 'kind': 'contact', 'name': 'Ada', 'ts': 1000}],
+                 'messages': [{'id': prefix+'-m1', 'chatId': prefix+'-c1', 'role': 'user', 'text': 'hi', 'ts': 1000}]},
+        'chat': {'default': [{'id': prefix+'-chat1', 'role': 'user', 'content': 'old chat', 'ts': '2026-01-01T00:00:00.000Z'}]},
+        'savedSearches': [{'id': prefix+'-s1', 'name': 'Receipts', 'query': 'tag:receipt'}],
+    }
+
+
+class CompleteBackupTests(unittest.TestCase):
+    """A server backup carries everything the app's backup does, in the same
+    format, so either restores into the other."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='memora_complete_')
+        self.addCleanup(self.temp.cleanup)
+        self.db = Database(os.path.join(self.temp.name, 'live.db'))
+        self.addCleanup(self.db.close)
+        self.uploads = os.path.join(self.temp.name, 'uploads')
+        os.makedirs(os.path.join(self.uploads, '2026-01-01'))
+        os.makedirs(os.path.join(self.uploads, '.thumbs', '240', '2026-01-01'))
+        with open(os.path.join(self.uploads, '2026-01-01', 'a.jpg'), 'wb') as writer:
+            writer.write(b'photo')
+        with open(os.path.join(self.uploads, '.thumbs', '240', '2026-01-01', 'a.jpg.jpg'), 'wb') as writer:
+            writer.write(b'thumb')
+
+    def fresh(self, name):
+        db = Database(os.path.join(self.temp.name, name))
+        self.addCleanup(db.close)
+        return db
+
+    def test_app_backup_restores_completely_and_exports_back_in_the_app_format(self):
+        app_bundle = complete_bundle('app')
+        self.db.execute("INSERT INTO settings (key,value) VALUES ('llm_config', ?)", [json.dumps({'openai_api_key': 'sk-secret'})])
+        import_from_zips(self.db, [archive(app_bundle)], self.uploads, 'replace')
+        archive_bytes = export_to_zip(self.db, self.uploads)
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as z:
+            out = json.loads(z.read('memosystem.json'))
+            names = z.namelist()
+        self.assertNotIn('llm_config', out, 'AI keys are setup, not backup content')
+        self.assertNotIn('sk-secret', json.dumps(out))
+        self.assertFalse(any('.thumbs' in n for n in names), 'cached thumbnails are not backed up')
+        self.assertIn('uploads/2026-01-01/a.jpg', names)
+        memos = {m['id']: m for m in out['memos']}
+        self.assertTrue(memos['app-note']['safe'])
+        self.assertNotIn('safe', memos['app-open'])
+        self.assertEqual(memos['app-note']['imageMeta'], {'uploads/2026-01-01/a.jpg': {'w': 4}})
+        buy = out['finance'][0]
+        self.assertEqual((buy['sheet'], buy['tax'], buy['store'], buy['paidWith'], buy['notes'], buy['imageMeta']),
+                         ('Company', '8.25%', 'Cafe', 'Card', 'team', {'k': {'x': 1}}))
+        self.assertEqual(out['docs']['vault'][0]['cipher'], 'opaque==')
+        self.assertEqual(out['docs']['contacts'][0]['name'], 'Ada')
+        self.assertEqual(out['docs']['messages'][0]['text'], 'hi')
+        self.assertEqual(out['chat'], app_bundle['chat'])
+        self.assertEqual(out['savedSearches'], app_bundle['savedSearches'])
+
+        # ... and that export restores into another server with nothing lost.
+        other = self.fresh('other.db')
+        other_uploads = os.path.join(self.temp.name, 'other-uploads')
+        import_from_zips(other, [archive_bytes], other_uploads, 'replace')
+        again = export_to_bundle(other)
+        for key in ('memos', 'finance', 'planner', 'docs', 'chat', 'savedSearches'):
+            self.assertEqual(again[key], out[key], key)
+        self.assertTrue(os.path.exists(os.path.join(other_uploads, '2026-01-01', 'a.jpg')))
+        self.assertFalse(os.path.exists(os.path.join(other_uploads, '.thumbs')))
+
+    def test_merge_keeps_what_is_newer_and_old_backups_leave_missing_sections(self):
+        import_from_bundle(self.db, complete_bundle('x'), 'replace')
+        # A backup made before docs, chat and saved searches existed leaves them as they are.
+        import_from_bundle(self.db, {'version': 1, 'memos': []}, 'replace')
+        out = export_to_bundle(self.db)
+        self.assertEqual(len(out['docs']['vault']), 1)
+        self.assertEqual(len(out['chat']['default']), 1)
+        self.assertEqual(len(out['savedSearches']), 1)
+        # An explicit empty section in a current backup means empty.
+        import_from_bundle(self.db, {'version': 1, 'docs': {'vault': []}, 'chat': {}, 'savedSearches': []}, 'replace')
+        out = export_to_bundle(self.db)
+        self.assertEqual((out['docs']['vault'], out['chat'], out['savedSearches']), ([], {}, []))
+        self.assertEqual(len(out['docs']['contacts']), 1, 'a collection the backup does not mention is left alone')
+        # Merge adds chat messages and saved searches by id.
+        import_from_bundle(self.db, {'version': 1, 'chat': {'default': [{'id': 'm2', 'role': 'user', 'content': 'b', 'ts': '2026-02-01T00:00:00Z'},
+                                                                        {'id': 'm1', 'role': 'user', 'content': 'a', 'ts': '2026-01-01T00:00:00Z'}]},
+                                     'savedSearches': [{'id': 's9', 'name': 'Nine'}]}, 'merge')
+        import_from_bundle(self.db, {'version': 1, 'chat': {'default': [{'id': 'm3', 'role': 'assistant', 'content': 'c', 'ts': '2026-03-01T00:00:00Z'}]},
+                                     'savedSearches': [{'id': 's8', 'name': 'Eight'}]}, 'merge')
+        out = export_to_bundle(self.db)
+        self.assertEqual([m['id'] for m in out['chat']['default']], ['m1', 'm2', 'm3'])
+        self.assertEqual({s['id'] for s in out['savedSearches']}, {'s8', 's9'})
+
+    def test_older_server_backups_still_restore_their_chat(self):
+        legacy = {'version': 1, 'memos': [],
+                  'chat': {'prompt': '', 'meta': {}, 'summaries': {}, 'messages': [{'id': 'old1', 'role': 'user', 'content': 'hello', 'created_at': '2025-01-01T00:00:00Z'}]},
+                  'chat_finance': {'prompt': '', 'meta': {}, 'summaries': {}, 'messages': [{'id': 'old2', 'role': 'assistant', 'content': 'spent', 'created_at': '2025-01-02T00:00:00Z'}]},
+                  'llm_config': {'openai_api_key': 'sk-from-backup'}}
+        import_from_bundle(self.db, legacy, 'replace')
+        out = export_to_bundle(self.db)
+        self.assertEqual([m['content'] for m in out['chat']['default']], ['hello'])
+        self.assertEqual([m['content'] for m in out['chat']['finance']], ['spent'])
+        self.assertIsNone(self.db.fetchone("SELECT 1 FROM settings WHERE key='llm_config'"), 'keys in an old backup are not restored')
 
 
 if __name__ == '__main__':

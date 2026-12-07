@@ -1,5 +1,7 @@
 package com.laplacengan.memora;
 
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
@@ -79,7 +81,17 @@ public class FileSharePlugin extends Plugin {
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         Intent chooser = Intent.createChooser(send, title);
         chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        getActivity().startActivity(chooser);
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Memora is not on screen; try sharing again.");
+            return;
+        }
+        try {
+            activity.startActivity(chooser);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            call.reject("The share sheet could not be opened.", error);
+            return;
+        }
         JSObject result = new JSObject();
         result.put("shared", uris.size());
         call.resolve(result);

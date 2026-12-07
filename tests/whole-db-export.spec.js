@@ -197,6 +197,7 @@ test('the Planner page has the shared backup panel and exports/imports the whole
   // Open Planner settings → the shared Data Backup section is present + export works.
   await page.evaluate(() => document.getElementById('mobileSettingsBtn').click());
   await page.waitForFunction(() => document.getElementById('settingsDlg').open, null, { timeout: 5000 });
+  await page.evaluate(() => document.getElementById('exportDataBtn').closest('.settings-section').classList.remove('collapsed'));
   await page.waitForSelector('#exportDataBtn');
   const [download] = await Promise.all([
     page.waitForEvent('download'),

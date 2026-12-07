@@ -15,7 +15,6 @@
     title: '',
     search: '',
     filters: cloneFilters(EMPTY_FILTERS),
-    filterDraft: null,
     selected: new Map(),       // key (entry id + image slot) -> media record
     expanded: new Set(),       // entry ids whose >4 montage has been expanded
     onDone: null,
@@ -434,43 +433,6 @@
     renderFilterChips(); renderGrid();
   }
 
-  function settingsLists() {
-    var settings = {}, entries = databaseEntries();
-    try { settings = core() && core().getState && core().getState().settings || {}; } catch (_e) {}
-    var cats = uniqueStrings((settings.categories || []).concat(entries.map(function (entry) { return entry && entry.category; })));
-    var tags = uniqueStrings((settings.tags || []).concat.apply([], entries.map(function (entry) { return entry && entry.tags || []; })));
-    return { cats: cats.sort(), tags: tags.sort() };
-  }
-  function renderCheckboxList(host, values, selected, kind, query) {
-    if (!host) return;
-    host.replaceChildren();
-    var shown = values.filter(function (value) { return !query || value.toLocaleLowerCase().indexOf(query) >= 0; });
-    if (!shown.length) {
-      var empty = document.createElement('span'); empty.className = 'muted libpick-filter-empty';
-      empty.textContent = query ? 'No matches' : 'None available'; host.appendChild(empty); return;
-    }
-    shown.forEach(function (value) {
-      var label = document.createElement('label'); label.className = 'check-row libpick-filter-option';
-      var input = document.createElement('input'); input.type = 'checkbox'; input.checked = selected.has(value);
-      input.dataset.filterOption = kind; input.dataset.value = value;
-      var text = document.createElement('span'); text.className = 'cr-text'; text.textContent = kind === 'tag' ? '#' + value : value;
-      label.appendChild(input); label.appendChild(text); host.appendChild(label);
-    });
-  }
-  function renderFilterDraft() {
-    if (!state.filterDraft) return;
-    var lists = settingsLists();
-    renderCheckboxList(el('libPickFilterCats'), lists.cats, state.filterDraft.cats, 'cat', '');
-    var search = String(el('libPickFilterTagSearch') && el('libPickFilterTagSearch').value || '').trim().toLocaleLowerCase();
-    renderCheckboxList(el('libPickFilterTags'), lists.tags, state.filterDraft.tags, 'tag', search);
-    var from = el('libPickDateFrom'); if (from) from.value = state.filterDraft.dateFrom || '';
-    var to = el('libPickDateTo'); if (to) to.value = state.filterDraft.dateTo || '';
-    var mode = el('libPickFilterTagMode');
-    if (mode) mode.querySelectorAll('[data-mode]').forEach(function (button) {
-      var active = button.dataset.mode === state.filterDraft.tagMatch;
-      button.classList.toggle('active', active); button.setAttribute('aria-pressed', active ? 'true' : 'false');
-    });
-  }
   function openFilterDialog() {
     // Reuse the main Filters dialog (By Type / By Date tabs, tag pills, calendar)
     // instead of a separate picker filter dialog. "Capture" mode edits a local copy
@@ -490,30 +452,7 @@
         renderFilterChips();
         renderGrid();
       });
-      return;
     }
-    // Fallback: the legacy in-picker dialog (only if the main dialog is unavailable).
-    var dialog = el('libPickFilterDlg');
-    if (!dialog) return;
-    state.filterDraft = cloneFilters(state.filters);
-    var search = el('libPickFilterTagSearch'); if (search) search.value = '';
-    renderFilterDraft();
-    if (!dialog.open) { try { dialog.showModal(); } catch (_e) { dialog.setAttribute('open', ''); } }
-  }
-  function closeFilterDialog(apply) {
-    var dialog = el('libPickFilterDlg');
-    if (apply && state.filterDraft) {
-      var from = el('libPickDateFrom'), to = el('libPickDateTo');
-      state.filterDraft.dateFrom = from && from.value || null;
-      state.filterDraft.dateTo = to && to.value || null;
-      if (state.filterDraft.dateFrom && state.filterDraft.dateTo && state.filterDraft.dateFrom > state.filterDraft.dateTo) {
-        var swap = state.filterDraft.dateFrom; state.filterDraft.dateFrom = state.filterDraft.dateTo; state.filterDraft.dateTo = swap;
-      }
-      state.filters = cloneFilters(state.filterDraft);
-      renderFilterChips(); renderGrid();
-    }
-    state.filterDraft = null;
-    if (dialog && dialog.open) { try { dialog.close(); } catch (_e) { dialog.removeAttribute('open'); } }
   }
 
   function updateSafeButton() {
@@ -568,15 +507,13 @@
       url: url || source.ref, mime: source.mime, name: source.name, safe: source.safe };
   }
   function closeMainDialog() {
-    var filters = el('libPickFilterDlg');
-    if (filters && filters.open) { try { filters.close(); } catch (_e) { filters.removeAttribute('open'); } }
     var dialog = el('libMediaPickerDlg');
-    if (dialog && dialog.open) { try { dialog.close(); } catch (_e2) { dialog.removeAttribute('open'); } }
+    if (dialog && dialog.open) { try { dialog.close(); } catch (_e) { dialog.removeAttribute('open'); } }
   }
   function cancel() {
     if (!state.active) return;
     var callback = state.onCancel;
-    state.active = false; state.onDone = null; state.onCancel = null; state.filterDraft = null;
+    state.active = false; state.onDone = null; state.onCancel = null;
     closeMainDialog();
     if (callback) { try { callback(); } catch (_e) {} }
   }
@@ -627,7 +564,6 @@
       (state.mediaFilter === 'jpeg' ? 'Pick a JPEG from Library' : 'Pick from Library'));
     state.search = '';
     state.filters = snapshotGlobalFilters(options.initialFilters);
-    state.filterDraft = null;
     state.selected.clear(); state.expanded.clear();
     state.onDone = typeof options.onDone === 'function' ? options.onDone : null;
     state.onCancel = typeof options.onCancel === 'function' ? options.onCancel : null;
@@ -662,38 +598,6 @@
     var done = el('libPickDone'); if (done) done.addEventListener('click', function () { void finish(); });
     ['libPickCancel', 'libPickClose'].forEach(function (id) { var button = el(id); if (button) button.addEventListener('click', cancel); });
 
-    var filterDialog = el('libPickFilterDlg');
-    var filterCats = el('libPickFilterCats'), filterTags = el('libPickFilterTags');
-    function filterOptionChange(event) {
-      if (!state.filterDraft) return;
-      var input = event.target.closest && event.target.closest('input[data-filter-option]');
-      if (!input) return;
-      var set = input.dataset.filterOption === 'cat' ? state.filterDraft.cats : state.filterDraft.tags;
-      if (input.checked) set.add(input.dataset.value); else set.delete(input.dataset.value);
-    }
-    if (filterCats) filterCats.addEventListener('change', filterOptionChange);
-    if (filterTags) filterTags.addEventListener('change', filterOptionChange);
-    var tagSearch = el('libPickFilterTagSearch'); if (tagSearch) tagSearch.addEventListener('input', renderFilterDraft);
-    ['libPickDateFrom', 'libPickDateTo'].forEach(function (id) {
-      var input = el(id);
-      if (input) input.addEventListener('change', function () {
-        if (!state.filterDraft) return;
-        state.filterDraft[id === 'libPickDateFrom' ? 'dateFrom' : 'dateTo'] = input.value || null;
-      });
-    });
-    var mode = el('libPickFilterTagMode');
-    if (mode) mode.addEventListener('click', function (event) {
-      var button = event.target.closest && event.target.closest('[data-mode]');
-      if (!button || !state.filterDraft) return;
-      state.filterDraft.tagMatch = button.dataset.mode === 'all' ? 'all' : 'any'; renderFilterDraft();
-    });
-    var reset = el('libPickFilterReset'); if (reset) reset.addEventListener('click', function () { state.filterDraft = cloneFilters(EMPTY_FILTERS); renderFilterDraft(); });
-    ['libPickFilterCancel', 'libPickFilterClose'].forEach(function (id) { var button = el(id); if (button) button.addEventListener('click', function () { closeFilterDialog(false); }); });
-    var apply = el('libPickFilterApply'); if (apply) apply.addEventListener('click', function () { closeFilterDialog(true); });
-    if (filterDialog) {
-      filterDialog.addEventListener('cancel', function (event) { event.preventDefault(); closeFilterDialog(false); });
-      filterDialog.addEventListener('close', function () { state.filterDraft = null; });
-    }
     var dialog = el('libMediaPickerDlg');
     if (dialog) {
       dialog.addEventListener('cancel', function (event) { event.preventDefault(); cancel(); });

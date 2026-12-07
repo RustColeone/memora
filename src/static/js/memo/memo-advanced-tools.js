@@ -22,7 +22,6 @@
   function closeMenu() {
     if (global.MemoShell && typeof global.MemoShell.closeMenu === 'function') global.MemoShell.closeMenu();
   }
-  function resetInput(input) { if (input) input.value = ''; }
   function isImageFile(file) {
     return !!(file && ((file.type && file.type.indexOf('image/') === 0) || /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i.test(file.name || '')));
   }
@@ -55,20 +54,6 @@
     var d = dialog();
     if (!d || !d.open) return;
     try { d.close(); } catch (_e) { d.removeAttribute('open'); }
-  }
-  function requestPanelFiles() {
-    var input = el('advancedPanelInput');
-    if (!input) return;
-    status('');
-    resetInput(input);
-    input.click();
-  }
-  function requestGifFile() {
-    var input = el('advancedGifInput');
-    if (!input) return;
-    status('');
-    resetInput(input);
-    input.click();
   }
   function openPanelTool() {
     if (!global.MemoPanel || typeof global.MemoPanel.open !== 'function') {
@@ -176,10 +161,6 @@
     if (panelLibBtn) panelLibBtn.addEventListener('click', launchPanelFromLibrary);
     var gifLibBtn = el('advancedGifLibBtn');
     if (gifLibBtn) gifLibBtn.addEventListener('click', launchGifFromLibrary);
-    var panelInput = el('advancedPanelInput');
-    if (panelInput) panelInput.addEventListener('change', function () { launchPanel(panelInput.files); });
-    var gifInput = el('advancedGifInput');
-    if (gifInput) gifInput.addEventListener('change', function () { launchGifEditor(gifInput.files); });
     // These URLs belong only to the standalone-picker flow. Existing entry URLs
     // passed to MemoPanel are never tracked or revoked here.
     var panelDialog = el('panelDlg');

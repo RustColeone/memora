@@ -99,7 +99,10 @@ function queueIsDocVariant(variant) {
 //   replaceAll(arr)   -> swap the whole entries array (full-sync snapshot)
 //   save()            -> persist current state
 //   render()          -> refresh the UI
+//   variant           -> (optional) the collection the store currently holds
 const DEFAULT_ENTRY_STORE = {
+  // MemoCore holds whichever of memo/finance it last loaded.
+  get variant() { return window.MemoCore?.getVariant?.(); },
   getEntries() {
     const s = window.MemoCore && window.MemoCore.getState && window.MemoCore.getState();
     return (s && s.db && s.db.entries) || [];
@@ -134,39 +137,48 @@ function queueGetStore() {
 
 // Sync jobs retain a variant and server context across every await. The active
 // view is only a projection; changing tabs never redirects an in-flight write.
+// Each variant has exactly one in-memory state (states: variant -> state), so
+// `queue` / `lastServerOpId` below are views of the active variant's state and
+// can never alias another variant's queue while a tab switch is in flight.
 const OperationQueue = {
-  queue: [], lastServerOpId: 0, deviceId: null,
+  deviceId: null,
   ownsSyncCadence: true, isSyncing: false, autoSyncInterval: null,
   visibilityHandler: null, focusHandler: null, unloadHandler: null, onlineHandler: null,
   states: new Map(),
 
   key(variant) { return `memo_operation_queue_${variant}`; },
-  readState(variant) {
+  // Stored form: pending ops, the pull cursor, the server that cursor belongs
+  // to (serverId from /api/config) and the cursors kept for other servers.
+  readStored(variant) {
     const sdb = queueStateDb();
-    let data = sdb?.getItem(this.key(variant));
+    let data = sdb?.getItem?.(this.key(variant));
     if (!data) {
       try { data = JSON.parse(localStorage.getItem(this.key(variant)) || 'null'); } catch (_) {}
     }
-    return { queue: data?.queue || [], lastServerOpId: data?.lastServerOpId || 0 };
+    return { queue: data?.queue || [], lastServerOpId: data?.lastServerOpId || 0,
+      serverId: data?.serverId || null, cursors: data?.cursors || {} };
   },
+  // Read without creating a state (the sync indicator reads while storage boots).
+  readState(variant) { return this.states.get(variant) || this.readStored(variant); },
+  state(variant) {
+    let state = this.states.get(variant);
+    if (!state) { state = this.readStored(variant); this.states.set(variant, state); }
+    return state;
+  },
+  get queue() { return this.state(queueGetVariant()).queue; },
+  set queue(value) { this.state(queueGetVariant()).queue = value; },
+  get lastServerOpId() { return this.state(queueGetVariant()).lastServerOpId; },
+  set lastServerOpId(value) { this.state(queueGetVariant()).lastServerOpId = value; },
   context(variant = queueGetVariant(), apiBase = queueGetApiBase()) {
-    apiBase = (apiBase || '').replace(/\/$/, '');
-    const key = apiBase + '|' + variant;
-    let state = this.states.get(key);
-    if (!state) {
-      state = variant === queueGetVariant()
-        ? { queue: this.queue, lastServerOpId: this.lastServerOpId }
-        : this.readState(variant);
-      this.states.set(key, state);
-    }
-    if (variant === queueGetVariant() && apiBase === (queueGetApiBase() || '').replace(/\/$/, '')) {
-      state.queue = this.queue;
-      state.lastServerOpId = this.lastServerOpId;
-    }
-    return { variant, apiBase, state };
+    return { variant, apiBase: (apiBase || '').replace(/\/$/, ''), state: this.state(variant) };
   },
+  // The page's live entry array belongs to ctx.variant only while the active
+  // variant AND the registered entryStore both say so. During a tab switch the
+  // two can briefly disagree; then the job reads and writes the store itself.
   isCurrent(ctx) {
-    return ctx.variant === queueGetVariant() && ctx.apiBase === (queueGetApiBase() || '').replace(/\/$/, '');
+    if (ctx.variant !== queueGetVariant() || ctx.apiBase !== (queueGetApiBase() || '').replace(/\/$/, '')) return false;
+    const holds = queueGetStore().variant;
+    return holds == null || holds === ctx.variant;
   },
   assertServer(ctx) {
     if (ctx.apiBase !== (queueGetApiBase() || '').replace(/\/$/, '')) {
@@ -181,21 +193,18 @@ const OperationQueue = {
   persist(ctx, entries) {
     this.assertServer(ctx);
     const sdb = queueStateDb();
+    const current = this.isCurrent(ctx);
     if (entries && sdb?.saveSyncBatch) {
       sdb.saveSyncBatch(ctx.variant, entries, ctx.state);
+      if (current) queueGetStore().replaceAll(entries);
     } else {
       if (entries) {
-        if (this.isCurrent(ctx)) { queueGetStore().replaceAll(entries); queueGetStore().save(); }
+        if (current) { queueGetStore().replaceAll(entries); queueGetStore().save(); }
         else if (queueIsDocVariant(ctx.variant)) sdb?.saveDocs(ctx.variant, entries);
         else sdb?.saveEntries(entries, ctx.variant);
       }
       if (sdb) sdb.setItem(this.key(ctx.variant), ctx.state);
       else localStorage.setItem(this.key(ctx.variant), JSON.stringify(ctx.state));
-    }
-    if (this.isCurrent(ctx)) {
-      this.queue = ctx.state.queue;
-      this.lastServerOpId = ctx.state.lastServerOpId;
-      if (entries && sdb?.saveSyncBatch) queueGetStore().replaceAll(entries);
     }
     window.dispatchEvent(new CustomEvent('memo:sync-state'));
   },
@@ -229,30 +238,27 @@ const OperationQueue = {
     window.addEventListener('beforeunload', this.unloadHandler);
     this.processQueue();
   },
-  reloadQueue() {
-    const variant = queueGetVariant();
-    const key = (queueGetApiBase() || '').replace(/\/$/, '') + '|' + variant;
-    const state = this.states.get(key) || this.readState(variant);
-    this.states.set(key, state);
-    this.queue = state.queue;
-    this.lastServerOpId = state.lastServerOpId;
-  },
+  // Loads the active variant's state (kept for callers; `queue` follows the
+  // active variant by itself).
+  reloadQueue() { this.state(queueGetVariant()); },
   saveQueue() { this.persist(this.context()); },
 
   // options.variant targets another collection than the current page (the
-  // Vault and other app-wide collections write from any page).
+  // Vault and other app-wide collections write from any page, and a save that
+  // finishes after a tab switch still belongs to the variant it was made in).
   async addOperation(type, entryId, data = {}, options = {}) {
     const op = { clientOpId: `${this.deviceId || 'local'}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       type, entryId, timestamp: Date.now(), deviceId: this.deviceId, synced: false,
       attempts: 0, nextRetry: 0, lastError: null, ...data };
-    const ctx = this.context(options.variant || queueGetVariant());
+    const variant = options.variant || queueGetVariant();
+    const ctx = this.context(variant);
     ctx.state.queue.push(op);
     const entries = this.entries(ctx).slice();
     this._applyOpToEntries(entries, op);
     this.persist(ctx, entries);
     this.render(ctx, 'local');
     // Mods listen for this (memo-mods.js, memora.on('saved')).
-    const page = { default: 'notes', finance: 'spending', planner: 'plans' }[options.variant || queueGetVariant()];
+    const page = { default: 'notes', finance: 'spending', planner: 'plans' }[variant];
     if (page) window.dispatchEvent(new CustomEvent('memo:entries-changed', { detail: { type, id: entryId, page } }));
     // Reviewed imports checkpoint the completed batch once. Their caller starts
     // synchronization only after that durable checkpoint succeeds.
@@ -263,13 +269,6 @@ const OperationQueue = {
     if (navigator.onLine) this.processQueue();
     return op.clientOpId;
   },
-  async applyOperationLocally(op) {
-    const ctx = this.context();
-    const entries = this.entries(ctx).slice();
-    this._applyOpToEntries(entries, op);
-    this.persist(ctx, entries);
-    this.render(ctx, 'local');
-  },
   async beginRestore() {
     this._restoreDepth = (this._restoreDepth || 0) + 1;
     if (this._flight) await this._flight;
@@ -278,12 +277,7 @@ const OperationQueue = {
     this._restoreDepth = Math.max(0, (this._restoreDepth || 0) - 1);
     if (sync && !this._restoreDepth) this.processQueue();
   },
-  reloadRestoredQueue() {
-    this.states.clear();
-    const state = this.readState(queueGetVariant());
-    this.queue = state.queue;
-    this.lastServerOpId = state.lastServerOpId;
-  },
+  reloadRestoredQueue() { this.states.clear(); },
   journalRestore(before, mode, localFiles = new Set()) {
     const sdb = queueStateDb();
     if (!sdb) return;
@@ -317,8 +311,32 @@ const OperationQueue = {
         ctx.state.queue.push(make('create', entry.id, data));
       }
       sdb.setItem(this.key(variant), ctx.state);
-      if (this.isCurrent(ctx)) { this.queue = ctx.state.queue; this.lastServerOpId = ctx.state.lastServerOpId; }
     }
+  },
+  // The pull cursor belongs to one server, named by the serverId in its
+  // /api/config, not to an address: the same server found at a new address
+  // keeps its cursor, and a different server starts from its own (0 the first
+  // time). Entries that already reached the old server are queued again as
+  // creates for the new one, with their local files; the server's
+  // last-writer-wins keeps whichever copy is newer. A server that does not
+  // report a serverId (older versions, or unreachable) changes nothing.
+  async bindServer(ctx, serverId) {
+    const state = ctx.state;
+    if (!serverId || state.serverId === serverId) return;
+    state.cursors = state.cursors || {};
+    if (state.serverId) {
+      state.cursors[state.serverId] = state.lastServerOpId;
+      state.lastServerOpId = state.cursors[serverId] || 0;
+      let localFiles = new Set();
+      if (!queueIsDocVariant(ctx.variant)) {
+        try { localFiles = new Set(await queueStateDb()?.enumerateBlobs?.() || []); } catch (_) {}
+      }
+      this.journalRestore({ [ctx.variant]: [] }, 'merge', localFiles);
+    }
+    // First run with a serverId: the existing cursor is this server's.
+    state.serverId = serverId;
+    state.cursors[serverId] = state.lastServerOpId;
+    this.persist(ctx);
   },
   // The sync server's /api/config, cached per server for an hour. Unknown or
   // unreachable → null (the last good copy while one exists).
@@ -361,11 +379,14 @@ const OperationQueue = {
           // Core collections first, unchanged; newer ones (the Vault) only
           // after the server has said it accepts them.
           const variants = queueStateDb() ? [first, ...queueSyncVariants().filter(v => v !== first)] : [first];
+          const config = await this.serverConfig(base);
+          const serverId = config && typeof config.serverId === 'string' ? config.serverId : null;
           result = { status: 'success', pending: 0, failed: 0 };
           for (const variant of variants) {
             if (!CORE_VARIANTS.includes(variant) && !(await this.serverCollections(base)).includes(variant)) continue;
             const ctx = this.context(variant, base);
             try {
+              await this.bindServer(ctx, serverId);
               await this.pushUnsyncedOperations(ctx);
               await this.pullServerOperations(ctx);
             } catch (error) {
@@ -415,7 +436,6 @@ const OperationQueue = {
         op.attempts = (op.attempts || 0) + 1;
         op.lastError = error.message;
         op.nextRetry = Date.now() + Math.min(300000, 1000 * 2 ** Math.min(op.attempts, 8));
-        op.needsManualReview = op.attempts > 10;
         blocked.add(op.entryId);
         if (error.status === 401) { this.persist(ctx); throw error; }
       }
@@ -524,7 +544,7 @@ const OperationQueue = {
     // Most pulls bring nothing: then nothing can change, so no entries are
     // loaded or compared (a whole notebook is tens of MB in memory).
     if (!snapshot && !(result.operations || []).some(op => op.opId > ctx.state.lastServerOpId) && !pending.length) {
-      if (this.isCurrent(ctx) && (window.MemoOfflineFiles || window.SyncManager?.downloadAssets)) this._cacheAssets(ctx, this.entries(ctx));
+      if (this.isCurrent(ctx)) this._cacheAssets(ctx, this.entries(ctx));
       return;
     }
     const current = this.entries(ctx);
@@ -555,9 +575,7 @@ const OperationQueue = {
     if (changed) this.render(ctx, 'sync');
     if (changed || cursor !== previousCursor) await queueStateDb()?.flush?.();
     // Only cache bytes. Do not write captured entry arrays back over newer edits.
-    if (window.MemoOfflineFiles || window.SyncManager?.downloadAssets) {
-      this._cacheAssets(ctx, entries);
-    }
+    this._cacheAssets(ctx, entries);
   },
   // Did applying operations change anything? An incremental pull starts from
   // current.slice(), so untouched entries are the same objects in the same
@@ -578,27 +596,8 @@ const OperationQueue = {
     }
     return false;
   },
-  async _cacheAssets(ctx, entries) {
-    if (window.MemoOfflineFiles) return window.MemoOfflineFiles.enqueue(entries, ctx.variant, ctx.apiBase);
-    for (const entry of entries) {
-      if (!entry.images?.length && !entry.attachments?.length) continue;
-      try {
-        this.assertServer(ctx);
-        await window.SyncManager.downloadAssets(JSON.parse(JSON.stringify(entry)), ctx.apiBase);
-        if (this.isCurrent(ctx)) window.dispatchEvent(new CustomEvent('memo:assets-cached'));
-      } catch (_) { break; }
-    }
-  },
-  async applySnapshot(snapshot, variant = queueGetVariant()) {
-    const ctx = this.context(variant);
-    await this.applyPull({ needsFullSync: true, snapshot, operations: [] }, ctx);
-    return this.isCurrent(ctx);
-  },
-  async syncOtherVariants() { return this.processQueue(); },
-  async syncVariantToStore(variant, apiBase) {
-    const ctx = this.context(variant, apiBase);
-    await this.pushUnsyncedOperations(ctx);
-    return this.pullServerOperations(ctx);
+  _cacheAssets(ctx, entries) {
+    return window.MemoOfflineFiles?.enqueue(entries, ctx.variant, ctx.apiBase);
   },
   _applyOpToEntries(entries, op) {
     if (!op.entryId) throw new Error('Operation has no entry ID');
@@ -630,6 +629,21 @@ const OperationQueue = {
     }
     if (index < 0) entries.push(entry); else entries[index] = entry;
   },
+  _entryStillUses(ctx, entryId, path) {
+    const entry = this.entries(ctx).find(e => e.id === entryId);
+    if (!entry) return false;
+    const refs = [...(entry._storedPaths || []), ...(entry.images || []),
+      ...(entry.attachments || []).flatMap(a => a && typeof a === 'object' ? [a.storedPath, a.url] : [a])];
+    return refs.some(ref => typeof ref === 'string' && ref.replace(/^\//, '') === path);
+  },
+  _dropFiles(data, gone) {
+    const kept = ref => !(typeof ref === 'string' && gone.has(ref.replace(/^\//, '')));
+    data._filesToUpload = data._filesToUpload.filter(kept);
+    if (Array.isArray(data._storedPaths)) data._storedPaths = data._storedPaths.filter(kept);
+    if (Array.isArray(data._attachments)) data._attachments = data._attachments.filter(a => kept(a && a.storedPath));
+    if (Array.isArray(data.images)) data.images = data.images.filter(kept);
+    if (Array.isArray(data.attachments)) data.attachments = data.attachments.filter(a => kept(a && typeof a === 'object' ? a.url : a));
+  },
   async uploadFilesForOperation(op, context = this.context()) {
     console.log(`📤 uploadFilesForOperation for ${op.type} on ${op.entryId}`);
     
@@ -656,10 +670,16 @@ const OperationQueue = {
       // Rebuild each attempt so a retried upload never appends duplicates
       // (which would misalign the rel -> url mapping below).
       op.data._uploadedUrls = [];
+      const gone = new Set();
       for (const filePath of op.data._filesToUpload) {
-        const url = await this.uploadFile(filePath, context);
-        op.data._uploadedUrls.push(url);
+        const blob = await queueStateDb().readBlob(filePath);
+        // A file taken off its entry (or the entry deleted for good) before
+        // this op synced is gone from the store. Leave it out of the op rather
+        // than failing forever and blocking the entry's later ops.
+        if (!blob && !this._entryStillUses(context, op.entryId, filePath)) { gone.add(filePath); continue; }
+        op.data._uploadedUrls.push(await this.uploadFile(filePath, context, blob));
       }
+      if (gone.size) this._dropFiles(op.data, gone);
     }
     if (op.data?._restoreFilePaths) {
       const remap = new Map(op.data._filesToUpload.map((path, index) => [path, op.data._uploadedUrls[index]]));
@@ -714,12 +734,12 @@ const OperationQueue = {
   /**
    * Upload a file to server with checksum validation
    */
-  async uploadFile(localFilePath, context = this.context()) {
+  async uploadFile(localFilePath, context = this.context(), stored = null) {
     const filename = localFilePath.split('/').pop();
 
     // Read the blob from the app-private store (OPFS / Capacitor DATA / IDB).
     const sdb = queueStateDb();
-    const blob = sdb ? await sdb.readBlob(localFilePath) : null;
+    const blob = stored || (sdb ? await sdb.readBlob(localFilePath) : null);
     if (!blob) throw new Error('Local blob not found: ' + localFilePath);
     const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
 

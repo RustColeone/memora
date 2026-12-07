@@ -205,11 +205,6 @@
   // -------------------------------------------------------------------------
   var _suggestedTags = new Set(); // tags suggested by AI, not yet committed
 
-  function markTagsSuggested(tags) {
-    (tags || []).forEach(function (t) { _suggestedTags.add(t); });
-    refreshSuggestedTagStyles();
-  }
-
   function commitSuggestedTags() {
     // Called when entry is saved – clears the 'suggested' highlight
     _suggestedTags.clear();
@@ -330,59 +325,6 @@
     if (isNaN(numVal)) return;
     applyTextField(fieldId, String(numVal), fieldKey, function (val) {
       var el = document.getElementById(fieldId); if (el) el.value = val;
-    });
-  }
-
-  function showTagsConflictPopup(newTags) {
-    var chipsEl = document.getElementById('tagChips');
-    if (!chipsEl) return;
-
-    // Remove any existing tags popup
-    var existing = document.querySelector('.ocr-conflict-popup[data-field="tags"]');
-    if (existing) existing.remove();
-
-    var popup = document.createElement('div');
-    popup.className = 'ocr-conflict-popup';
-    popup.dataset.field = 'tags';
-
-    var label = document.createElement('span');
-    label.className = 'ocr-conflict-label';
-    label.innerHTML = '<span class="svg-icon svg-icon-sparkles"></span> AI tags: ';
-    label.appendChild(document.createTextNode(newTags.join(', ')));
-    popup.appendChild(label);
-
-    var acceptBtn = document.createElement('button');
-    acceptBtn.type = 'button';
-    acceptBtn.className = 'ocr-conflict-accept';
-    acceptBtn.title = 'Add these tags';
-    acceptBtn.innerHTML = '<span class="svg-icon svg-icon-check"></span>';
-
-    var discardBtn = document.createElement('button');
-    discardBtn.type = 'button';
-    discardBtn.className = 'ocr-conflict-discard';
-    discardBtn.title = 'Discard suggested tags';
-    discardBtn.innerHTML = '<span class="svg-icon svg-icon-x"></span>';
-
-    popup.appendChild(label);
-    popup.appendChild(acceptBtn);
-    popup.appendChild(discardBtn);
-
-    var parent = chipsEl.parentElement || document.body;
-    parent.style.position = parent.style.position || 'relative';
-    parent.appendChild(popup);
-
-    acceptBtn.addEventListener('click', function () {
-      popup.remove();
-      newTags.forEach(function (t) {
-        if (global.workingTags) global.workingTags.add(t);
-        _suggestedTags.add(t);
-      });
-      if (typeof global.renderTagChips === 'function') global.renderTagChips();
-      refreshSuggestedTagStyles();
-    });
-
-    discardBtn.addEventListener('click', function () {
-      popup.remove();
     });
   }
 

@@ -51,6 +51,7 @@
     var next = cfg && cfg.server && cfg.ai && cfg.ai.available ? { available: true, vision: !!cfg.ai.vision } : null;
     if (JSON.stringify(next) === JSON.stringify(ui.serverAi)) return;
     ui.serverAi = next;
+    if (global.MemoAiKey && global.MemoAiKey.applyAvailability) global.MemoAiKey.applyAvailability();
     ensureAssistant(); refreshDiscover(); renderChat();
   }
   // Which AI answers for this contact: its own key, the Vault's default key,
@@ -399,7 +400,7 @@
   function remindersOnPhone() { return !!(global.Capacitor && global.Capacitor.Plugins && global.Capacitor.Plugins.PlannerReminders); }
   function whenText(ev) { return fmtDay(ev.date) + ' · ' + (ev.allDay ? t('All day') : fmtTime(ev.start)); }
   function alertText(ev) {
-    if (ev.remindAtStart) return remindersOnPhone() ? t('Notification on this phone') : t('At the time (alerts need the Android app)');
+    if (ev.remindAtStart) return remindersOnPhone() ? t('Notification on this device') : t('At the time (alerts need the Android app)');
     return ev.remindBefore > 0 ? t('{n} min before', { n: ev.remindBefore }) : t('None');
   }
   function row(k, v) { return '<div class="act-row"><span class="k">' + esc(k) + '</span><span class="v">' + v + '</span></div>'; }
@@ -537,6 +538,7 @@
   async function saveCard(m, id, patch) {
     var actions = (m.actions || []).map(function (x) { return x.id === id ? Object.assign({}, x, patch) : x; });
     await write(MESSAGES, 'update', m.id, { actions: actions });
+    reflectPending();
   }
   // Reminders alert only with notifications allowed; ask once, on the tap.
   async function ensureAlerts(a) {
@@ -927,24 +929,127 @@
     if (now - d < 6 * 86400000) return d.toLocaleDateString([], { weekday: 'short' });
     return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
   }
+  // ── cards waiting for a tap (agents post them through the Agent API) ──
+  function pendingByChat() {
+    var out = {};
+    docs(MESSAGES).forEach(function (m) {
+      var n = (m.actions || []).filter(function (a) { return a && a.status === 'pending'; }).length;
+      if (n) out[m.chatId] = (out[m.chatId] || 0) + n;
+    });
+    return out;
+  }
+  function pendingTotal(map) { return Object.keys(map).reduce(function (sum, k) { return sum + map[k]; }, 0); }
+  // A small count on the Discover tab, and a toast when new cards arrive by sync.
+  var lastPending = -1;
+  function reflectPending() {
+    var map = pendingByChat(), total = pendingTotal(map);
+    document.querySelectorAll('#primaryNav a[data-view="discover"]').forEach(function (a) {
+      var b = a.querySelector('.nav-badge');
+      if (!total) { if (b) b.remove(); return; }
+      if (!b) { b = document.createElement('span'); b.className = 'nav-badge'; a.appendChild(b); }
+      b.textContent = total > 9 ? '9+' : String(total);
+      b.setAttribute('aria-label', t('{count} waiting for your tap', { count: total }));
+    });
+    renderBanner(map);
+    if (total === lastPending) return;
+    lastPending = total;
+    refreshDiscover();
+  }
+  // The entry point: a slim banner above the page, "3 proposals from Mail
+  // helper · Review". Tapping opens that thread (or Discover when several
+  // contacts are waiting); ✕ hides it until more proposals arrive.
+  var BANNER_KEY = 'memo_proposals_dismissed';
+  function renderBanner(map) {
+    var ids = Object.keys(map).filter(function (id) { return contact(id); });
+    var total = ids.reduce(function (sum, id) { return sum + map[id]; }, 0);
+    // The active page's <main>: during a tab switch both views are attached
+    // (they crossfade), so pick by the current variant, not document order.
+    var planner = global.MEMO_VARIANT === 'planner';
+    var main = document.querySelector(planner ? '#view-planner main.pl-main, main.pl-main' : '#view-main main, body > main:not(.pl-main)');
+    var banner = document.getElementById('proposalBanner');
+    var dismissed = 0;
+    try { dismissed = Number(sessionStorage.getItem(BANNER_KEY)) || 0; } catch (_e) {}
+    if (!total || total <= dismissed || !main) { if (banner) banner.remove(); return; }
+    if (!banner || banner.nextElementSibling !== main) {
+      if (banner) banner.remove();
+      banner = document.createElement('div');
+      banner.id = 'proposalBanner';
+      banner.className = 'proposal-banner';
+      banner.setAttribute('role', 'status');
+      main.parentNode.insertBefore(banner, main);
+    }
+    ids.sort(function (a, b) { return map[b] - map[a]; });
+    var first = contact(ids[0]);
+    var text = ids.length === 1
+      ? t(total === 1 ? '1 proposal from {name}' : '{count} proposals from {name}', { count: total, name: first.name })
+      : t('{count} proposals from {name} and {others} more', { count: total, name: first.name, others: ids.length - 1 });
+    banner.innerHTML = '<button type="button" class="proposal-banner-open" data-open-proposals="' + esc(ids.length === 1 ? ids[0] : '') + '">' +
+      avatarHtml(first, 'sm') + '<span class="proposal-banner-text">' + esc(text) + '</span><span class="proposal-banner-go">' + esc(t('Review')) + ' ›</span></button>' +
+      '<button type="button" class="proposal-banner-close" data-dismiss-proposals="' + total + '" aria-label="' + esc(t('Dismiss')) + '">×</button>';
+  }
+  document.addEventListener('click', function (e) {
+    var open = e.target.closest && e.target.closest('[data-open-proposals]');
+    if (open) {
+      var id = open.getAttribute('data-open-proposals');
+      if (id) openChat(id);
+      else if (global.MemoDiscover && global.MemoDiscover.open) global.MemoDiscover.open();
+      return;
+    }
+    var close = e.target.closest && e.target.closest('[data-dismiss-proposals]');
+    if (close) {
+      try { sessionStorage.setItem(BANNER_KEY, close.getAttribute('data-dismiss-proposals')); } catch (_e) {}
+      var b = document.getElementById('proposalBanner'); if (b) b.remove();
+    }
+  });
+  // The planner view mounts later in the single-page shell: place it there too.
+  document.addEventListener('memo:variant-changed', function () { setTimeout(reflectPending, 0); });
+  function chatRow(r, waiting) {
+    var m = r.last, author = m.role === 'assistant' && r.contact.kind === 'group' ? contact(m.authorId) : null;
+    var n = waiting[r.contact.id] || 0;
+    return '<button type="button" class="chat-row' + (n ? ' chat-row-waiting' : '') + '" data-chat="' + esc(r.contact.id) + '">' + avatarHtml(r.contact) +
+      '<span class="chat-row-text"><span class="chat-row-name">' + esc(r.contact.name) + (r.contact.kind === 'group' ? ' <span class="chat-count">' + groupMembers(r.contact).length + '</span>' : '') + '</span>' +
+      '<span class="chat-row-sub">' + esc(n ? t('{count} waiting for your tap', { count: n }) : (m.role === 'user' ? t('You') + ': ' : author ? author.name + ': ' : '') + preview(m)) + '</span></span>' +
+      (n ? '<span class="chat-row-badge" aria-hidden="true">' + n + '</span>' : '<span class="chat-row-time">' + esc(relTime(m.at)) + '</span>') + '</button>';
+  }
+  // Chats with cards waiting come first and are never cut by the RECENT limit.
+  function chatsToShow(waiting, onlyAgents) {
+    var last = {};
+    docs(MESSAGES).forEach(function (m) { if (!last[m.chatId] || (m.at || 0) > (last[m.chatId].at || 0)) last[m.chatId] = m; });
+    var rows = Object.keys(last).map(function (id) { return { contact: contact(id), last: last[id] }; })
+      .filter(function (r) { return r.contact && (!onlyAgents || r.contact.kind === 'agent'); })
+      .sort(function (a, b) { return ((waiting[b.contact.id] ? 1 : 0) - (waiting[a.contact.id] ? 1 : 0)) || ((b.last.at || 0) - (a.last.at || 0)); });
+    return rows.filter(function (r, i) { return i < RECENT || waiting[r.contact.id]; });
+  }
   function renderDiscover(slot) {
     loadServerAi();
-    if (!hasKey()) { slot.innerHTML = ''; return; }
+    // Agent chats need no AI: show them (and their cards) without a key too.
+    if (!hasKey()) { fillAgents(slot); return; }
     ensureAssistant().then(function () { fill(slot); });
     fill(slot);
   }
+  function wireSlot(slot) {
+    if (slot._wired) return;
+    slot._wired = true;
+    slot.addEventListener('click', function (e) {
+      var el = e.target.closest && e.target.closest('[data-chat], [data-new]');
+      if (!el) return;
+      if (el.dataset.chat) openChat(el.dataset.chat);
+      else openEditor(null, el.dataset.new);
+    });
+  }
+  function fillAgents(slot) {
+    var waiting = pendingByChat(), rows = chatsToShow(waiting, true);
+    slot.innerHTML = rows.length ? '<div class="discover-label discover-label-row"><span>' + esc(t('From your agents')) + '</span></div><div class="chat-list">' +
+      rows.map(function (r) { return chatRow(r, waiting); }).join('') + '</div>' : '';
+    wireSlot(slot);
+  }
   function fill(slot) {
     if (!slot.isConnected) return;
-    var recent = recentChats(), people = contacts();
+    var waiting = pendingByChat(), recent = chatsToShow(waiting, false), people = contacts();
     var html = '';
     if (recent.length) {
-      html += '<div class="discover-label discover-label-row"><span>' + esc(t('Recent chats')) + '</span></div><div class="chat-list">' + recent.map(function (r) {
-        var m = r.last, author = m.role === 'assistant' && r.contact.kind === 'group' ? contact(m.authorId) : null;
-        return '<button type="button" class="chat-row" data-chat="' + esc(r.contact.id) + '">' + avatarHtml(r.contact) +
-          '<span class="chat-row-text"><span class="chat-row-name">' + esc(r.contact.name) + (r.contact.kind === 'group' ? ' <span class="chat-count">' + groupMembers(r.contact).length + '</span>' : '') + '</span>' +
-          '<span class="chat-row-sub">' + esc((m.role === 'user' ? t('You') + ': ' : author ? author.name + ': ' : '') + preview(m)) + '</span></span>' +
-          '<span class="chat-row-time">' + esc(relTime(m.at)) + '</span></button>';
-      }).join('') + '</div>';
+      html += '<div class="discover-label discover-label-row"><span>' + esc(t('Recent chats')) + '</span></div><div class="chat-list">' +
+        recent.map(function (r) { return chatRow(r, waiting); }).join('') + '</div>';
     }
     html += '<div class="discover-label discover-label-row"><span>' + esc(t('Contacts')) + '</span><span class="chat-new-links">' +
       '<button type="button" data-new="contact">+ ' + esc(t('Contact')) + '</button><button type="button" data-new="group">+ ' + esc(t('Group')) + '</button></span></div>' +
@@ -952,15 +1057,7 @@
         return '<button type="button" class="chat-person" data-chat="' + esc(p.id) + '">' + avatarHtml(p) + '<span>' + esc(p.name) + '</span></button>';
       }).join('') + '<button type="button" class="chat-person chat-person-new" data-new="contact"><span class="chat-av chat-av-add">' + icon('plus') + '</span><span>' + esc(t('New')) + '</span></button></div>';
     slot.innerHTML = html;
-    if (!slot._wired) {
-      slot._wired = true;
-      slot.addEventListener('click', function (e) {
-        var el = e.target.closest && e.target.closest('[data-chat], [data-new]');
-        if (!el) return;
-        if (el.dataset.chat) openChat(el.dataset.chat);
-        else openEditor(null, el.dataset.new);
-      });
-    }
+    wireSlot(slot);
   }
   function headActions() {
     return hasKey() ? '<button type="button" data-chat-new="contact" aria-label="' + esc(t('New contact')) + '">' + icon('user-add') + '</button>' : '';
@@ -996,14 +1093,16 @@
       ensureAssistant().then(function () { if (contact(ASSISTANT_ID)) openChat(ASSISTANT_ID); });
     }
   }, true);
-  global.addEventListener('memo:sync-state', function () { renderChat(); renderMenuProfile(); });
+  global.addEventListener('memo:sync-state', function () { renderChat(); renderMenuProfile(); reflectPending(); });
   document.addEventListener('memo:variant-changed', renderMenuProfile);
   global.addEventListener('memo:vault-change', function () { ensureAssistant(); });
   function init() { renderMenuProfile(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
-  global.addEventListener('load', function () { renderMenuProfile(); ensureAssistant(); loadServerAi(); });
+  global.addEventListener('load', function () { renderMenuProfile(); ensureAssistant(); loadServerAi(); reflectPending(); });
 
   global.MemoChats = {
+    serverAiOn: serverAiOn,
+    pendingCount: function () { return pendingTotal(pendingByChat()); },
     renderDiscover: renderDiscover,
     headActions: headActions,
     openChat: openChat,

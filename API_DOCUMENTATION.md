@@ -64,39 +64,42 @@ Every Agent API call sends `Authorization: Bearer mk_…`:
 
 `POST /api/chat/agent`, which changed entries directly behind only the sync password, now answers `410` and points here.
 
-### Chat
-- `GET /api/chat`
-  - Returns chat history array for current variant.
-- `POST /api/chat`
-  - Request body:
-    - `message` (string, required)
-    - `visibleIds` (array of memo ids, optional)
-  - Response: `{ "messages": [userMessage, assistantMessage] }`
-- `DELETE /api/chat`
-  - Clears chat history for current variant.
-- `POST /api/chat/create-entry`
-  - Multipart form-data:
-    - `files` (1..n files, required)
-    - `message` (string, optional)
-  - Creates memo/finance entry from uploaded files + AI analysis.
+### Server AI for AI contacts
+- `POST /api/ai/step`
+  - One step of an AI contact that uses this server's AI: `{ system, tools, messages }` → the model's
+    reply and tool calls. The tools run on the device; changes come back as cards. Provider failures
+    answer `502` with a message, never a bare `500`.
+
+The old server chat window (`GET/POST/DELETE /api/chat`, `/api/chat/summaries`, `/api/chat/close`,
+`/api/chat/create-entry`) is gone; chats live in the app as AI contacts and sync as the `messages`
+collection.
 
 ### Memos
 - `GET /api/memos`
   - Returns all memos for current variant.
 - `POST /api/memos`
-  - Creates a memo; server injects missing `id`, `createdAt`, `updatedAt`.
+  - Creates a memo (a JSON object; anything else is `400`); server injects missing `id`, `createdAt`, `updatedAt`.
 - `PUT /api/memos/<memo_id>`
-  - Updates memo by id.
+  - Updates memo by id (a JSON object of changed fields; anything else is `400`). Images or attachments
+    the edit drops are let go (see Uploads).
 - `DELETE /api/memos/<memo_id>?permanent=true|false`
-  - Soft delete by default; permanent delete when `permanent=true`.
+  - Soft delete by default; permanent delete when `permanent=true` also lets go of the entry's images and
+    attachments (see Uploads).
+
+Each change is written to the sync log while the server still holds its lock, so the log's order is the
+order changes were applied.
 - `POST /api/memos/<memo_id>/restore`
   - Restores soft-deleted memo.
 
 ### Operations (Event Sourcing)
 - `POST /api/operations/push`
-  - Pushes client operations and returns server-assigned op ids.
-- `GET /api/operations/pull?sinceOpId=<int>`
+  - Body `{ "operations": [ ... ] }`; pushes client operations and returns server-assigned op ids.
+  - A body that is not an object, `operations` that is not a list, or a malformed operation (not an
+    object, unknown `type`, no `entryId`) is the sender's error: `400`, with the bad ones in `failures`.
+    A failure on the server's side is `500`.
+- `GET /api/operations/pull?sinceOpId=<int>[&limit=<int>&snapshotOffset=<int>&snapshotId=<int>]`
   - Pulls operations after op id, or snapshot+ops when client is behind snapshot.
+  - Parameters that are not whole numbers answer `400`.
 - `POST /api/operations/compact`
   - Request body: `{ "keepDays": number }` (optional, default 30)
   - Compacts old operations into snapshot.
@@ -108,17 +111,40 @@ Every Agent API call sends `Authorization: Bearer mk_…`:
     - JSON body with base64 payload (`file`, `filename`, optional `type`)
   - Response includes:
     - `url`, `duplicate`, `hash`, and on new upload `size`
-- `GET /uploads/<path:filename>`
-  - Serves uploaded files.
+- `GET /uploads/<path:filename>[?w=<width>]`
+  - Serves uploaded files, always with `X-Content-Type-Options: nosniff`. Raster images, PDFs, audio
+    and video open inline; anything else (HTML, SVG, text, unknown types) is sent as
+    `Content-Disposition: attachment` with `Content-Security-Policy: sandbox`, so an uploaded page
+    cannot run script on the server's address.
+  - `?w=` returns a cached JPEG thumbnail. Widths are the ones the app asks for (160, 200, 240, 320);
+    any other width gets the next size up (320 at most). Thumbnails live in `uploads/.thumbs/` and are
+    removed with their image; they are never part of a backup.
+- Letting go of a file: the hashbook counts how many uploads handed out the same file (duplicates share
+  one). Each entry that drops it takes one off; while another entry, planner item, AI contact or chat
+  message still points at it the file stays, and the last one to let go removes it.
 
-### Export / Backup
-- `POST /api/export/detailed-pdf`
-  - Request body:
-    - `entryIds` (array, optional; empty means all active entries)
-    - `pageSize` (`A4|LETTER|LEGAL`, optional)
-  - Returns downloadable PDF.
-- `GET /api/backup`
-  - Returns zip archive of data + uploads.
+### Backup and restore
+One backup format, the same one the app makes (see `BACKUP_AND_RESTORE_RULES.md` in the apps folder):
+a ZIP with `memosystem.json` (the records), `uploads/...` (every uploaded file) and `manifest.json`
+(size and SHA-256 of each member).
+
+- `GET /api/db/export?format=zip`
+  - Downloads the backup. `format` may be left out; any other value is `400` (no JSON dump, no
+    database-file download).
+  - `memosystem.json` carries `memos` (with `safe`), `finance` (with `sheet`, store/payment/notes,
+    `imageMeta`), `planner`, `docs` (`vault` still encrypted, `contacts`, `messages`), `chat`
+    (`{variant: [{id, role, content, ts}]}`) and `savedSearches`, in the app's format, plus the sync log
+    and hashbook, which the app ignores. It leaves out this server's setup: sync password, upload-token
+    key and AI keys.
+- `POST /api/db/import`
+  - Multipart form-data: `file` (one per part of a backup set) and `mode` (`merge`, default, or
+    `replace`).
+  - Takes only a backup ZIP. A database file is refused with "This is a database file, not a backup.
+    Restore a backup made with Export backup."; any other file with "This is not a backup made with
+    Export backup." A malformed backup is `400`. Nothing changes unless the whole set verifies.
+  - A section a backup does not have (made before it existed) is left as it is; an explicit empty
+    section means empty. Older server backups (old `chat`/`chat_finance` format) still restore; the AI
+    keys some of them carry are not restored.
 
 ### Frontend routes
 - `GET /`
@@ -134,27 +160,26 @@ Every Agent API call sends `Authorization: Bearer mk_…`:
 
 ### `MemosService` (`services/memos.py`)
 - `handle_get_all_memos(variant, get_memos_for_variant)`
-- `handle_create_memo(payload, variant, get_memos_for_variant, save_memos_for_variant)`
-- `handle_update_memo(memo_id, updated_data, variant, get_memos_for_variant, save_memos_for_variant, delete_upload_url)`
-- `handle_delete_memo(memo_id, permanent, variant, get_memos_for_variant, save_memos_for_variant, delete_upload_url)`
-- `handle_restore_memo(memo_id, variant, get_memos_for_variant, save_memos_for_variant)`
+- `handle_create_memo(payload, variant, store)`
+- `handle_update_memo(memo_id, updated_data, variant, store, url_in_use, release)`
+- `handle_delete_memo(memo_id, permanent, variant, store, url_in_use, release)`
+- `handle_restore_memo(memo_id, variant, store)`
+- `upload_urls(entry)` — the `/uploads/...` files an entry's images and attachments point at.
 
 ### `OperationsService` (`services/operations.py`)
 - `append_operation(operation, variant)`
-- `handle_push_operations(payload, variant, save_memos_for_variant)`
-- `handle_pull_operations(since_op_id, variant)`
+- `handle_push_operations(payload, variant, apply_op=None)`
+- `handle_pull_operations(since_op_id, variant, limit=None, snapshot_offset=0, snapshot_id=None)`
 - `handle_compact_operations(payload, variant)`
 - `rebuild_state_from_operations(variant, up_to_op_id=None)`
 
 ### `UploadService` (`services/upload.py`)
 - `handle_upload_request(req, use_server_backend)`
-- `delete_upload_url(image_url)`
-
-### `ExportService` (`services/export.py`)
-- `handle_detailed_pdf_export(payload, variant, base_dir, get_memos_for_variant)`
+- `delete_upload_url(image_url, still_used=False)` — one entry lets go of a file (see Uploads above).
 
 ### `BackupService` (`services/backup.py`)
-- `handle_download_backup(base_dir, data_dir, upload_folder)`
+- `handle_portable_backup(db, upload_folder, lock=None)` — the backup ZIP (`services/db_converter.py`
+  `export_to_zip`); restore is `import_from_zips`.
 
 ### `FrontendService` (`services/frontend.py`)
 - `index_template()`
@@ -169,30 +194,27 @@ Every Agent API call sends `Authorization: Bearer mk_…`:
 - `create_llm_service(provider=None, openai_key=None, gemini_key=None, model=None)`
 - `LLMService.analyze_files_for_entry(file_paths, user_message, variant='default', base_dir='.')`
 
-## Chat orchestration services
-- `services/chat.py` (facade exports)
-  - `generate_llm_reply(...)`
-  - `generate_entry_from_files(...)`
-  - `handle_chat_send(...)`
-  - `handle_chat_create_entry(...)`
+## AI services
+- `services/ai_step.py` — `POST /api/ai/step`.
+- `services/agent.py` — the Agent API's chat.
+- `services/chat_reply.py` — `generate_llm_reply(...)`, a plain reply from the configured provider.
 
 ## Upload helper services
-- `UploadHashbookStore` (`services/upload_hashbook.py`)
+- `HashbookStore` (`services/hashbook_store.py`)
   - Hash-based dedup bookkeeping and reference counting.
 - `parse_upload_file_from_request` (`services/upload_request.py`)
   - Normalizes multipart and base64 JSON request formats.
+- `services/thumbnails.py` — `get_or_create_thumbnail`, `delete_thumbnails`.
 
 ---
 
-## Package exports
-`services/__init__.py` defines explicit public exports for service classes and helper APIs. Use package imports for consistency, for example:
-
-- `from services import UploadService, MemosService`
-- `from services import handle_chat_send, handle_chat_create_entry`
+## Imports
+Import from the module, e.g. `from services.upload import UploadService`; `services/__init__.py`
+re-exports nothing.
 
 ---
 
 ## Notes
 - Server backend toggle: `USE_SERVER_BACKEND=true|false`
-- Optional LLM env vars: `OPENAI_API_KEY`, `GEMINI_API_KEY`, `LLM_MODEL`, `LLM_MAX_MESSAGES`
+- Optional LLM env vars: `OPENAI_API_KEY`, `GEMINI_API_KEY`, `LLM_MODEL`
 - Upload endpoint currently accepts all file types; apply validation in `services/upload_request.py` if needed.

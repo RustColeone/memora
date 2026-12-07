@@ -1,8 +1,8 @@
 """
 services/hashbook_store.py — SQLite-backed file deduplication store.
 
-Drop-in replacement for UploadHashbookStore.  Exposes the same public
-interface expected by UploadService and OcrDraftService:
+One record per distinct uploaded file (by SHA-256): its stored URL and how
+many uploads handed that URL out. Used by UploadService:
 
   compute_filestorage_sha256(file_storage)
   compute_file_sha256_from_path(path)
@@ -10,17 +10,14 @@ interface expected by UploadService and OcrDraftService:
   save_new_record(file_hash, stored_path)
   increment_count(file_hash, rec)
   decrement_or_remove_by_hash(file_hash, full_path) -> bool|None
+  release_reference_by_path(image_url)
   remove_records_by_path(image_url)
-  get_hashbook() -> dict          # for export / compat shims
-  save_hashbook(book)             # for import / compat shims
-  _read_hashbook()                # compat shim for OcrDraftService
-  _write_hashbook(book)           # compat shim for OcrDraftService
 """
 
 import hashlib
 import os
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 from services.db import Database
 
@@ -111,6 +108,14 @@ class HashbookStore:
         )
         return False
 
+    def release_reference_by_path(self, image_url: str):
+        """One fewer reference to a file other entries still show: the count
+        drops but stays at one or more, so the file is kept."""
+        self._db.execute(
+            "UPDATE hashbook SET ref_count = MAX(1, ref_count - 1) WHERE stored_path=?",
+            [image_url],
+        )
+
     def remove_records_by_path(self, image_url: str):
         self._db.execute("DELETE FROM hashbook WHERE stored_path=?", [image_url])
 
@@ -127,35 +132,3 @@ class HashbookStore:
             # stale record — clean up
             self._db.execute("DELETE FROM hashbook WHERE sha256=?", [file_hash])
         return False, file_hash, None
-
-    # ------------------------------------------------------------------
-    # Bulk helpers (used for migration / export)
-    # ------------------------------------------------------------------
-
-    def get_hashbook(self) -> Dict:
-        rows = self._db.fetchall("SELECT * FROM hashbook")
-        return {r["sha256"]: {"storedPath": r["stored_path"], "count": r["ref_count"]} for r in rows}
-
-    def save_hashbook(self, book: Dict):
-        """Replace entire hashbook. For import/migration use only."""
-        self._db.execute("DELETE FROM hashbook")
-        now = self._now_ms()
-        rows = [
-            (sha, info.get("storedPath", ""), int(info.get("count", 1)), now)
-            for sha, info in book.items()
-        ]
-        if rows:
-            self._db.executemany(
-                "INSERT INTO hashbook (sha256,stored_path,ref_count,created_at) VALUES (?,?,?,?)",
-                rows,
-            )
-
-    # ------------------------------------------------------------------
-    # Compat shims for OcrDraftService
-    # ------------------------------------------------------------------
-
-    def _read_hashbook(self) -> Dict:
-        return self.get_hashbook()
-
-    def _write_hashbook(self, book: Dict):
-        self.save_hashbook(book)

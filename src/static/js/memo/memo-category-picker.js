@@ -165,7 +165,6 @@
     if (tc) tc.addEventListener('click', function () { setView('card'); });
     var addBtn = el('catPickAddBtn');
     if (addBtn) addBtn.addEventListener('click', function () { choose((el('catPickSearch') || {}).value || ''); });
-    var closeBtn = el('catPickClose'); if (closeBtn) closeBtn.addEventListener('click', function () { close(); });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);

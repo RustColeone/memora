@@ -44,6 +44,15 @@ test('runs local-first on an encrypted SQLite file that survives a restart', asy
   await app.close();
 });
 
+test('clicking a reminder notification opens the Planner', async () => {
+  const { app, page } = await launch(profileDir());
+  expect(await page.evaluate(() => window.MEMO_VARIANT)).not.toBe('planner');
+  // What the notification's click handler sends (a real click cannot be scripted).
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('memora:reminder-open'));
+  await expect.poll(() => page.evaluate(() => window.MEMO_VARIANT), { timeout: 15000 }).toBe('planner');
+  await app.close();
+});
+
 test('the Vault works (secure context), and AI calls go out through the app, not the browser', async () => {
   const { app, page } = await launch(profileDir());
   // A provider that would be blocked from a web page by CORS: answer from the
@@ -83,7 +92,7 @@ test('Host sync on this computer: the switch starts the bundled server, this com
     window.MemoStateDb.saveEntries([{ id: 'hosted1', description: 'Synced through my own server', category: 'Test', tags: [], images: [], attachments: [], ts: Date.now() }], 'default');
     return window.MemoStateDb.flush();
   });
-  await page.evaluate(() => document.getElementById('settingsDlg').showModal());
+  await page.evaluate(() => { document.getElementById('settingsDlg').showModal(); document.getElementById('desktopServerSection').classList.remove('collapsed'); });
   const section = page.locator('#desktopServerSection');
   await expect(section).toBeVisible();
   await expect(section).toContainText('Host sync on this computer');

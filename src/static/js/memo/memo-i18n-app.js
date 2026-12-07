@@ -15,7 +15,7 @@ MemoI18n.addMessages([
   ['Dark look','Aspecto oscuro','Apparence sombre','Dunkles Design','深色外观'],
   ['Light look','Aspecto claro','Apparence claire','Helles Design','浅色外观'],
   ['Close theme','Cerrar tema','Fermer le thème','Design schließen','关闭主题'],
-  ['System uses your dark look while the phone is dark and your light look while it is light.','Sistema usa tu aspecto oscuro cuando el teléfono está en modo oscuro y el claro cuando está en modo claro.','Système utilise votre apparence sombre quand le téléphone est en mode sombre, et la claire sinon.','System nutzt dein dunkles Design, wenn das Telefon dunkel ist, und dein helles, wenn es hell ist.','“系统”会在手机为深色时使用你的深色外观，为浅色时使用浅色外观。'],
+  ['System uses your dark look while the device is dark and your light look while it is light.','Sistema usa tu aspecto oscuro cuando el dispositivo está en modo oscuro y el claro cuando está en modo claro.', 'Système utilise votre apparence sombre quand l’appareil est en mode sombre, et la claire sinon.', 'System nutzt dein dunkles Design, wenn das Gerät dunkel ist, und dein helles, wenn es hell ist.', '“系统”会在设备为深色时使用你的深色外观，为浅色时使用浅色外观。'],
 
   // ── Common ──
   ['Back','Atrás','Retour','Zurück','返回'],
@@ -181,10 +181,10 @@ MemoI18n.addMessages([
   ['Export backup','Exportar copia de seguridad','Exporter une sauvegarde','Sicherung exportieren','导出备份'],
   ['Saves a password-protected backup (.memora) of your entries, images and assistant chats. On the phone it opens the share sheet. Very large libraries are split into parts.','Guarda una copia de seguridad protegida con contraseña (.memora) de tus entradas, imágenes y chats del asistente. En el teléfono abre el menú Compartir. Las bibliotecas muy grandes se dividen en partes.','Enregistre une sauvegarde protégée par mot de passe (.memora) de vos entrées, images et discussions avec l’assistant. Sur le téléphone, la feuille de partage s’ouvre. Les très grandes bibliothèques sont découpées en parties.','Speichert eine passwortgeschützte Sicherung (.memora) deiner Einträge, Bilder und Assistenten-Chats. Auf dem Telefon öffnet sich das Teilen-Menü. Sehr große Bibliotheken werden in Teile aufgeteilt.','保存受密码保护的备份（.memora），包含你的条目、图片和助手聊天。在手机上会打开分享面板。非常大的资料库会拆分成多个部分。'],
   ['Choose a backup (.memora, or an older .zip) to restore your data.','Elige una copia de seguridad (.memora o un .zip antiguo) para restaurar tus datos.','Choisissez une sauvegarde (.memora ou un ancien .zip) pour restaurer vos données.','Wähle eine Sicherung (.memora oder eine ältere .zip), um deine Daten wiederherzustellen.','选择备份（.memora 或较早的 .zip）以恢复数据。'],
-  ['Phone database','Base de datos del teléfono','Base de données du téléphone','Telefon-Datenbank','手机数据库'],
-  ['Encrypted on this phone.','Cifrada en este teléfono.','Chiffrée sur ce téléphone.','Auf diesem Telefon verschlüsselt.','已在本机加密。'],
+  ['Database on this device','Base de datos de este dispositivo','Base de données de cet appareil','Datenbank auf diesem Gerät','本设备数据库'],
+  ['Encrypted on this device.','Cifrada en este dispositivo.','Chiffrée sur cet appareil.','Auf diesem Gerät verschlüsselt.','已在本机加密。'],
   ['Set recovery password','Definir contraseña de recuperación','Définir un mot de passe de récupération','Wiederherstellungspasswort festlegen','设置恢复密码'],
-  ['If Android restores Memora onto a new phone from its backup, this password opens your entries there. Without it, they come back from your server or a backup.','Si Android restaura Memora en un teléfono nuevo desde su copia de seguridad, esta contraseña abre allí tus entradas. Sin ella, vuelven desde tu servidor o una copia de seguridad.','Si Android restaure Memora sur un nouveau téléphone depuis sa sauvegarde, ce mot de passe y ouvre vos entrées. Sans lui, elles reviennent depuis votre serveur ou une sauvegarde.','Wenn Android Memora aus seiner Sicherung auf einem neuen Telefon wiederherstellt, öffnet dieses Passwort dort deine Einträge. Ohne es kommen sie von deinem Server oder aus einer Sicherung zurück.','如果 Android 从备份把 Memora 恢复到新手机，此密码可在新手机上打开你的条目。没有它，条目只能从你的服务器或备份恢复。'],
+  ['If Memora is moved to a new device, for example by Android’s own backup, this password opens your entries there. Without it, they come back from your server or a backup.','Si Memora se traslada a un dispositivo nuevo, por ejemplo con la copia de Android, esta contraseña abre allí tus entradas. Sin ella, vuelven desde tu servidor o una copia.', 'Si Memora passe sur un nouvel appareil, par exemple via la sauvegarde d’Android, ce mot de passe y ouvre vos entrées. Sans lui, elles reviennent depuis votre serveur ou une sauvegarde.', 'Wenn Memora auf ein neues Gerät umzieht, etwa durch die Android-Sicherung, öffnet dieses Passwort dort deine Einträge. Ohne es kommen sie von deinem Server oder einer Sicherung zurück.', '如果 Memora 被迁移到新设备（例如通过 Android 自带的备份），此密码可在那里打开你的条目。没有它，条目将从你的服务器或备份恢复。'],
 
   // ── AI actions: cards, permissions, photos ──
   ['(No response)','(Sin respuesta)','(Pas de réponse)','(Keine Antwort)','（无回复）'],
@@ -198,7 +198,7 @@ MemoI18n.addMessages([
   ['Add {n} to-dos','Añadir {n} tareas','Ajouter {n} tâches','{n} Aufgaben hinzufügen','添加 {n} 个待办'],
   ['Add to-do','Añadir tarea','Ajouter une tâche','Aufgabe hinzufügen','添加待办'],
   ['All day','Todo el día','Toute la journée','Ganztägig','全天'],
-  ['Notification on this phone','Notificación en este teléfono','Notification sur ce téléphone','Benachrichtigung auf diesem Telefon','本机通知'],
+  ['Notification on this device','Notificación en este dispositivo','Notification sur cet appareil','Benachrichtigung auf diesem Gerät','本机通知'],
   ['At the time (alerts need the Android app)','A la hora (los avisos necesitan la app de Android)','À l’heure prévue (les alertes nécessitent l’app Android)','Zur Uhrzeit (Hinweise brauchen die Android-App)','准时（提醒需要 Android 应用）'],
   ['{n} min before','{n} min antes','{n} min avant','{n} Min. vorher','提前 {n} 分钟'],
   ['None','Ninguno','Aucun','Keine','无'],

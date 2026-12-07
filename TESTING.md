@@ -44,8 +44,13 @@ and uses the browser's own OPFS storage.
 - **Agent**: tool-calling loop (search/create/update/delete) with a fake LLM
   client, action recording, op journaling, and `models.list()` model resolution.
 - **HTTP endpoints**: `GET/POST/PUT/DELETE /api/memos`, `/api/operations/push|pull`,
-  `/api/db/export?format=zip|json`, `/api/db/import`, `/api/config`,
-  `/api/chat/agent` (graceful with no LLM key — never 500s).
+  `/api/db/export?format=zip` (other formats refused), `/api/db/import` (backup ZIPs
+  only; database files refused plainly), `/api/config`, `/api/chat/agent` (410 pointer),
+  bad input answering 400, `/uploads` safety headers, thumbnail widths and file
+  clean-up on delete.
+- **Backups** (`tests/test_backup_restore.py`): rollback on any failure, and a complete
+  backup (Safe notes, finance sheets, Vault, AI contacts and messages, chats, saved
+  searches) in the app's format, without AI keys or cached thumbnails.
 
 ### Frontend — Playwright/Edge (`tests/*.spec.js`)
 - **offline.spec.js** — offline mode runs on sql.js/OPFS and persists across reload.

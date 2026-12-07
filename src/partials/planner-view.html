@@ -272,87 +272,90 @@
         </form>
     </dialog>
 
-    <!-- Settings dialog — shared collapsible style (matches memo/finance). Only
-         the sections that apply to the planner: Server Sync + sync password. -->
+    <!-- Settings dialog — same look as memo/finance (layout in memo.css
+         #settingsDlg, folding in memo-shell.js). Only the sections that apply
+         to the planner: Language, Server Sync + sync password, Data Backup. -->
     <dialog id="settingsDlg">
         <div class="modal">
             <header>
                 <strong><span class="svg-icon svg-icon-settings"></span> <span data-i18n="settings">Settings</span></strong>
             </header>
             <div class="content" style="max-height:70vh;overflow-y:auto">
-                <div class="settings-section"><label for="languageSelect" data-i18n="language">Language</label><select id="languageSelect"></select></div>
+                <div id="languageSection" class="settings-section collapsed">
+                    <h3><span class="svg-icon svg-icon-chat"></span> <span data-i18n="language">Language</span></h3>
+                    <div class="form-row">
+                        <select id="languageSelect" aria-label="Language"></select>
+                    </div>
+                </div>
+
                 <!-- Server Sync Section -->
-                <div id="serverSyncSection" class="settings-section">
-                    <h3><span class="svg-icon svg-icon-refresh"></span> Server Sync</h3>
+                <div id="serverSyncSection" class="settings-section collapsed">
+                    <h3><span class="svg-icon svg-icon-refresh"></span> <span data-i18n="serverSync">Server Sync</span></h3>
                     <p class="muted">Connect to a remote server to sync your planner across devices.</p>
                     <p class="muted server-get-link"><span data-i18n="No server yet? You can host your own for free. Get it on GitHub:">No server yet? You can host your own for free. Get it on GitHub:</span> <a href="https://github.com/RustColeone/memora" target="_blank" rel="noopener">github.com/RustColeone/memora</a></p>
                     <div class="form-row">
                         <label for="serverUrlInput">Server URL:</label>
-                        <input type="text" id="serverUrlInput" placeholder="https://example.com or http://192.168.1.100:5050"
-                               style="width:100%;padding:8px;margin-top:4px;" />
+                        <input type="text" id="serverUrlInput" placeholder="https://example.com or http://192.168.1.100:5050" />
                         <p id="serverTransportWarning" class="transport-risk-warning" role="alert" hidden>
                             HTTP is not encrypted. Another device on this network may observe or modify synced planner data and passwords. Use HTTPS whenever possible; use HTTP only for a server and network you trust.
                         </p>
                     </div>
-                    <div id="serverUrlStatus" style="font-size:12px;margin-top:6px;"></div>
-                    <div class="form-row" style="margin-top:12px;">
+                    <div id="serverUrlStatus"></div>
+                    <div class="form-row">
                         <label for="syncPasswordInput">Sync password (optional):</label>
-                        <input type="password" id="syncPasswordInput" placeholder="Match the server's password; blank = none"
-                               style="width:100%;padding:8px;margin-top:4px;" />
-                        <p class="muted" style="font-size:11px;margin-top:4px;">Required only if the server is configured with a password. Use HTTPS so it stays private in transit.</p>
+                        <input type="password" id="syncPasswordInput" placeholder="Match the server's password; blank = none" />
+                        <p class="muted settings-note">Required only if the server is configured with a password. Use HTTPS so it stays private in transit.</p>
                     </div>
-                    <div id="syncPasswordStatus" style="font-size:12px;margin-top:8px;"></div>
+                    <div id="syncPasswordStatus" class="settings-status"></div>
                 </div>
-
-                <hr style="margin: 5px 0; border: none; border-top: 1px solid var(--border);">
 
                 <!-- Data Backup — identical to memo/finance, wired by the shared
                      memo-backup-ui.js. Backs up the whole DB (incl. this planner). -->
-                <div class="settings-section">
-                    <h3><span class="svg-icon svg-icon-save"></span> Data Backup</h3>
+                <div id="dataBackupSection" class="settings-section collapsed">
+                    <h3><span class="svg-icon svg-icon-save"></span> <span data-i18n="dataBackup">Data Backup</span></h3>
                     <p class="muted">Export or import your whole database (memos, finance and planner) including images and attachments. A backup always covers every page, whichever one you're on.</p>
 
-                    <div class="form-row export-scope" style="margin-top:10px;">
-                        <div class="muted" style="font-size:12px;margin-bottom:6px;">Include:</div>
-                        <label style="display:inline-flex;align-items:center;gap:5px;margin-right:14px;font-size:13px;cursor:pointer;"><input type="checkbox" id="exportInclMemos" checked style="width:auto;"> Memos</label>
-                        <label style="display:inline-flex;align-items:center;gap:5px;margin-right:14px;font-size:13px;cursor:pointer;"><input type="checkbox" id="exportInclFinance" checked style="width:auto;"> <span data-i18n="Finance">Finance</span></label>
-                        <label style="display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer;"><input type="checkbox" id="exportInclPlanner" checked style="width:auto;"> <span data-i18n="Planner">Planner</span></label>
-                        <div class="muted" style="font-size:12px;margin:10px 0 4px;">Date range (optional):</div>
-                        <div class="inline" style="gap:8px;flex-wrap:wrap;align-items:center;">
-                            <input type="date" id="exportRangeFrom" aria-label="From date" style="padding:6px;" />
+                    <div class="form-row export-scope">
+                        <div class="muted settings-sublabel">Include:</div>
+                        <label class="settings-check"><input type="checkbox" id="exportInclMemos" checked> Memos</label>
+                        <label class="settings-check"><input type="checkbox" id="exportInclFinance" checked> <span data-i18n="Finance">Finance</span></label>
+                        <label class="settings-check"><input type="checkbox" id="exportInclPlanner" checked> <span data-i18n="Planner">Planner</span></label>
+                        <div class="muted settings-sublabel">Date range (optional):</div>
+                        <div class="settings-range">
+                            <input type="date" id="exportRangeFrom" aria-label="From date" />
                             <span class="muted">→</span>
-                            <input type="date" id="exportRangeTo" aria-label="To date" style="padding:6px;" />
+                            <input type="date" id="exportRangeTo" aria-label="To date" />
                         </div>
                     </div>
 
-                    <div class="form-row" style="margin-top:12px;">
-                        <button id="exportDataBtn" class="primary"><span class="svg-icon svg-icon-archive"></span> Export Data</button>
-                        <p class="muted" style="font-size:11px;margin-top:4px;" data-i18n="Saves a password-protected backup (.memora) of your entries, images and assistant chats. On the phone it opens the share sheet. Very large libraries are split into parts.">
+                    <div class="form-row">
+                        <button id="exportDataBtn" class="primary"><span class="svg-icon svg-icon-archive"></span> <span data-i18n="exportData">Export Data</span></button>
+                        <p class="muted settings-note" data-i18n="Saves a password-protected backup (.memora) of your entries, images and assistant chats. On the phone it opens the share sheet. Very large libraries are split into parts.">
                             Saves a password-protected backup (.memora) of your entries, images and assistant chats. On the phone it opens the share sheet. Very large libraries are split into parts.
                         </p>
                     </div>
 
-                    <div class="form-row" style="margin-top:16px;">
+                    <div class="form-row">
                         <label for="importDataInput" class="primary import-label">
-                            <span class="svg-icon svg-icon-download"></span> Import Data
+                            <span class="svg-icon svg-icon-download"></span> <span data-i18n="importData">Import Data</span>
                         </label>
-                        <input type="file" id="importDataInput" accept=".memora,.zip,application/zip,application/octet-stream" multiple style="display:none;" />
-                        <p class="muted" style="font-size:11px;margin-top:4px;" data-i18n="Choose a backup (.memora, or an older .zip) to restore your data.">
+                        <input type="file" id="importDataInput" accept=".memora,.zip,application/zip,application/octet-stream" multiple hidden />
+                        <p class="muted settings-note" data-i18n="Choose a backup (.memora, or an older .zip) to restore your data.">
                             Choose a backup (.memora, or an older .zip) to restore your data.
                         </p>
                     </div>
 
                     <!-- The phone's own database (Android app only; memo-storage-ui.js shows it) -->
-                    <div id="phoneDbSection" class="form-row" style="margin-top:16px;border-top:1px solid var(--border);padding-top:12px;" hidden>
-                        <p style="font-size:13px;font-weight:600;margin:0 0 4px;" data-i18n="Phone database">Phone database</p>
-                        <p class="muted" style="font-size:12px;margin:0 0 8px;" id="phoneDbState" data-i18n="Encrypted on this phone.">Encrypted on this phone.</p>
+                    <div id="phoneDbSection" class="form-row settings-subsection" hidden>
+                        <p class="settings-subhead" data-i18n="Database on this device">Database on this device</p>
+                        <p class="muted settings-status" id="phoneDbState" data-i18n="Encrypted on this device.">Encrypted on this device.</p>
                         <button id="phoneDbRecoveryBtn" class="secondary" type="button"><span class="svg-icon svg-icon-key"></span> <span id="phoneDbRecoveryLabel" data-i18n="Set recovery password">Set recovery password</span></button>
-                        <p class="muted" style="font-size:11px;margin-top:4px;" data-i18n="If Android restores Memora onto a new phone from its backup, this password opens your entries there. Without it, they come back from your server or a backup.">
-                            If Android restores Memora onto a new phone from its backup, this password opens your entries there. Without it, they come back from your server or a backup.
+                        <p class="muted settings-note" data-i18n="If Memora is moved to a new device, for example by Android’s own backup, this password opens your entries there. Without it, they come back from your server or a backup.">
+                            If Memora is moved to a new device, for example by Android’s own backup, this password opens your entries there. Without it, they come back from your server or a backup.
                         </p>
                     </div>
 
-                    <div id="importExportStatus" style="margin-top:12px;padding:8px;border-radius:6px;display:none;"></div>
+                    <div id="importExportStatus" style="display:none;"></div>
                 </div>
             </div>
             <footer class="inline" style="justify-content:flex-end;gap:8px;padding:12px 16px">

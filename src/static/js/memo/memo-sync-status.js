@@ -10,13 +10,17 @@
     <p id="syncExplanation" class="muted"></p><p id="syncFilesState" role="status"></p><button id="syncFilesRetry" data-i18n="Retry file downloads"></button><ul id="syncIssues"></ul></div><div class="actions"><button id="syncDetailsSettings" data-i18n="Sync & backup settings"></button><button id="syncRetry" class="primary"></button></div></div>`;
   document.body.append(dlg);
   const el = id => dlg.querySelector('#' + id);
+  // Every collection the operation log carries: the pages plus the Vault,
+  // AI contacts and chat messages.
+  const syncVariants = () => global.MemoStateDb?.SYNC_VARIANTS || ['default', 'finance', 'planner'];
+  const VARIANT_LABEL = { default: 'Memo', finance: 'Finance', planner: 'Planner', vault: 'Vault', contacts: 'Contacts', messages: 'chat' };
   function snapshot() {
     const q = global.OperationQueue, base = (global.MemoRuntime?.getApiBase?.() || global.MemoContracts?.getApiBase?.() || '').replace(/\/$/, '');
     const configured = !!base || (global.MemoRuntime?.getMode?.() || global.MODE) === 'server';
-    const variants = global.MemoStateDb?.ready() ? ['default', 'finance', 'planner'] : [global.MEMO_VARIANT || 'default'];
+    const variants = global.MemoStateDb?.ready() ? syncVariants() : [global.MEMO_VARIANT || 'default'];
     // Read without creating queue contexts: this also runs while storage boots,
     // before init() has restored the active variant's pending operations.
-    const pending = variants.reduce((count, variant) => count + (q?.states.get(base + '|' + variant)?.queue || q?.readState(variant).queue || []).filter(op => !op.synced).length, 0);
+    const pending = variants.reduce((count, variant) => count + (q?.readState(variant).queue || []).filter(op => !op.synced).length, 0);
     const health = global.MemoStateDb?.getMetadataHealth();
     const localError = !!health?.lastPersistError || health?.status === 'error';
     let state = !configured ? 'local' : q?.presentation?.apiBase === base ? q.presentation.status : 'idle';
@@ -37,13 +41,13 @@
     const issues = el('syncIssues'); issues.replaceChildren();
     const addIssue = (variant, id, reason) => {
       const li = document.createElement('li');
-      li.textContent = t(variant === 'default' ? 'Memo' : variant === 'finance' ? 'Finance' : 'Planner') + ' · ' + String(id).slice(0, 40) + ': ' + t(reason);
+      li.textContent = t(VARIANT_LABEL[variant] || 'Memo') + ' · ' + String(id).slice(0, 40) + ': ' + t(reason);
       issues.append(li);
     };
     (assets?.failed || []).slice(0, 20).forEach(file => addIssue(file.variant, file.entryId, file.reason));
     const q = global.OperationQueue, base = (global.MemoRuntime?.getApiBase?.() || '').replace(/\/$/, '');
-    for (const variant of ['default', 'finance', 'planner']) {
-      const queue = q?.states.get(base + '|' + variant)?.queue || q?.readState(variant)?.queue || [];
+    for (const variant of syncVariants()) {
+      const queue = q?.readState(variant)?.queue || [];
       queue.filter(op => op.rejected).slice(-20).forEach(op => addIssue(variant, op.entryId,
         'Not saved: this entry no longer exists on your server.'));
       queue.filter(op => !op.synced && op.lastError).slice(0, 20).forEach(op => addIssue(variant, op.entryId,
@@ -60,13 +64,29 @@
     const badge = document.getElementById('syncStatus');
     if (badge) {
       badge.style.display = s.configured || s.localError ? 'flex' : 'none';
-      badge.className = 'sync-status ' + (s.localError ? 'sync-save-error' : s.state);
+      badge.className = 'sync-status ' + badgeState(s);
       badge.setAttribute('role', 'button'); badge.tabIndex = 0; badge.setAttribute('aria-haspopup', 'dialog');
       badge.title = badge.ariaLabel = t('Sync & backup') + ': ' + (s.localError ? t(local) : label);
+      // Three small dots; colour and a slow wave say the state (memo.css).
+      // Built once so the wave keeps running across refreshes.
       const icon = badge.querySelector('#syncIcon');
-      if (icon) icon.innerHTML = `<span aria-hidden="true" class="svg-icon svg-icon-${s.localError ? 'x' : s.state === 'syncing' ? 'refresh' : s.state === 'success' ? 'check' : 'cloud'}"></span>`;
+      if (icon && !icon.querySelector('.sync-dots')) icon.innerHTML = '<span class="sync-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
       const text = badge.querySelector('#syncText'); if (text) text.textContent = label;
     }
+  }
+  // Background syncs run often and most finish in well under a second: show
+  // the syncing wave only once one has lasted SYNC_SHOW_MS, so the header stays
+  // quiet. Until then the badge keeps the state it showed before.
+  const SYNC_SHOW_MS = 800;
+  let syncStarted = 0, syncTimer = null, shownState = 'idle';
+  function badgeState(s) {
+    if (s.localError) return 'sync-save-error';
+    if (s.state !== 'syncing') {
+      clearTimeout(syncTimer); syncTimer = null; syncStarted = 0;
+      return (shownState = s.state);
+    }
+    if (!syncStarted) { syncStarted = Date.now(); syncTimer = setTimeout(refresh, SYNC_SHOW_MS); }
+    return Date.now() - syncStarted >= SYNC_SHOW_MS ? 'syncing' : shownState;
   }
   function open() {
     document.getElementById('mobileMenuClose')?.click();
@@ -90,6 +110,19 @@
   });
   ['memo:sync-state', 'memo:metadata-health', 'memo:offline-files'].forEach(name => global.addEventListener(name, refresh));
   ['memo:localechange', 'memo:variant-changed'].forEach(name => document.addEventListener(name, () => { global.MemoI18n.apply(dlg); refresh(); }));
-  global.MemoSyncStatus = { refresh, open, snapshot };
+  // One line for Settings: "Synced · 2 minutes ago", "Local only", …
+  function describe() {
+    const s = snapshot(), label = t(labels[s.state] || labels.idle);
+    if (!s.configured) return t('Not connected');
+    if (!s.last || s.state === 'syncing') return label;
+    const mins = Math.round((Date.now() - s.last) / 60000);
+    let ago;
+    try {
+      const rtf = new Intl.RelativeTimeFormat(global.MemoI18n.getLocale(), { numeric: 'auto' });
+      ago = mins < 60 ? rtf.format(-mins, 'minute') : mins < 1440 ? rtf.format(-Math.round(mins / 60), 'hour') : rtf.format(-Math.round(mins / 1440), 'day');
+    } catch (_) { ago = new Date(s.last).toLocaleString(); }
+    return label + ' · ' + ago;
+  }
+  global.MemoSyncStatus = { refresh, open, snapshot, describe };
   global.addEventListener('load', refresh, { once: true });
 })(window);

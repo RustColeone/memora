@@ -186,7 +186,10 @@ def create_agent_blueprint(ctx):
         if not request.path.startswith('/api/agent/v1/') or request.method == 'OPTIONS':
             return None
         limiter = getattr(ctx, 'attempts', None)
-        wait = limiter.retry_after(request.remote_addr) if limiter else 0
+        # Wrong agent tokens count under their own key: a valid token must not
+        # clear the wrong sync passwords counted for the same address.
+        key = 'agent-token:' + str(request.remote_addr)
+        wait = limiter.retry_after(key) if limiter else 0
         if wait:
             resp = jsonify({'error': 'too_many_attempts', 'message': 'Too many wrong tokens. Try again in %d seconds.' % wait})
             resp.headers['Retry-After'] = str(wait)
@@ -196,10 +199,10 @@ def create_agent_blueprint(ctx):
         record = tokens.check(token)
         if not record:
             if token and limiter:
-                limiter.fail(request.remote_addr)
+                limiter.fail(key)
             return jsonify({'error': 'agent_auth', 'message': 'A valid agent token is required (Authorization: Bearer mk_…).'}), 401
         if limiter:
-            limiter.success(request.remote_addr)
+            limiter.success(key)
         g.agent = record
         return None
 

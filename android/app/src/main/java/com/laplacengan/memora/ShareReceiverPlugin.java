@@ -3,6 +3,7 @@ package com.laplacengan.memora;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
@@ -19,7 +20,11 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * Holds Android share-sheet payloads until the WebView is ready. Incoming files
@@ -38,6 +43,54 @@ public class ShareReceiverPlugin extends Plugin {
     private static final String SHARE_PREFIX = "pending-share-";
     private static final String SHARE_PREFS = "memora_pending_share";
     private static final String SHARE_PREFS_KEY = "payload";
+    // ClipboardImagePlugin's file in the same folder: a pasted image may be
+    // read a while after copying, so it is kept for a day.
+    static final String CLIPBOARD_PREFIX = "memo_clipboard_image.";
+    private static final long STALE_CLIPBOARD_AGE_MS = 24L * 60L * 60L * 1000L;
+
+    // Copies run here, one share at a time, never on Capacitor's plugin thread.
+    private ExecutorService intake;
+
+    @Override
+    public void load() {
+        intake = Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "Memora-share-intake");
+            thread.setDaemon(true);
+            return thread;
+        });
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        ExecutorService executor = intake;
+        intake = null;
+        if (executor != null) executor.shutdown();
+        super.handleOnDestroy();
+    }
+
+    /**
+     * Only content from other apps: no file:// URIs (they could name any of
+     * Memora's private files) and no content URI served by Memora itself, such
+     * as its FileProvider. A sender could otherwise make Memora attach its own
+     * data, e.g. files/MemoSystem/memosystem.pre-native.sqlite.
+     */
+    static boolean isAcceptableShareUri(Context context, Uri uri) {
+        if (uri == null || !ContentResolver.SCHEME_CONTENT.equalsIgnoreCase(uri.getScheme())) return false;
+        String authority = uri.getAuthority();
+        if (authority == null || authority.isEmpty()) return false;
+        // "10@authority" addresses another user's provider; the provider is the part after '@'.
+        int at = authority.lastIndexOf('@');
+        String bare = (at >= 0 ? authority.substring(at + 1) : authority).toLowerCase(Locale.ROOT);
+        String own = context.getPackageName().toLowerCase(Locale.ROOT);
+        if (bare.equals(own) || bare.startsWith(own + ".")) return false;
+        try {
+            ProviderInfo provider = context.getPackageManager().resolveContentProvider(bare, 0);
+            if (provider != null && context.getPackageName().equals(provider.packageName)) return false;
+        } catch (RuntimeException ignored) {
+            // Unresolvable providers (package visibility) are judged by authority alone.
+        }
+        return true;
+    }
 
     static void setPendingShare(Context context, List<Uri> uris, String text, String mimeHint) {
         List<String> uriStrings = new ArrayList<>();
@@ -47,6 +100,26 @@ public class ShareReceiverPlugin extends Plugin {
 
     @PluginMethod
     public void consumePendingShare(PluginCall call) {
+        ExecutorService executor = intake;
+        if (executor == null) {
+            call.reject("Memora is closing; the share is kept for next time");
+            return;
+        }
+        try {
+            executor.execute(() -> {
+                try {
+                    consume(call);
+                } catch (Throwable error) {
+                    // Nothing may escape a worker thread: Android would end the app.
+                    call.reject("Could not read shared content: " + error.getMessage());
+                }
+            });
+        } catch (RejectedExecutionException closing) {
+            call.reject("Memora is closing; the share is kept for next time");
+        }
+    }
+
+    private void consume(PluginCall call) {
         PendingShareStore inbox = pendingStore(getContext());
         PendingShareStore.Payload pending = inbox.peek();
         List<Uri> uris = new ArrayList<>();
@@ -129,6 +202,10 @@ public class ShareReceiverPlugin extends Plugin {
 
     private FileResult stageFile(ContentResolver resolver, Uri uri, String mimeHint, File shareDir,
                                  String token, int index, long currentTotal) throws Exception {
+        // Checked again here: the inbox may hold a share saved by an older build.
+        if (!isAcceptableShareUri(getContext(), uri)) {
+            throw new IllegalArgumentException("This shared item cannot be read");
+        }
         String name = readDisplayName(resolver, uri);
         String mime = ShareIntentSupport.resolveSupportedMime(resolver.getType(uri), mimeHint, name);
         if (mime == null) {
@@ -213,10 +290,14 @@ public class ShareReceiverPlugin extends Plugin {
         if (matches != null) for (File file : matches) file.delete();
     }
 
-    private void pruneStaleShares(File shareDir) {
-        long cutoff = System.currentTimeMillis() - STALE_SHARE_AGE_MS;
-        File[] files = shareDir.listFiles((dir, name) -> name.startsWith(SHARE_PREFIX));
-        if (files != null) for (File file : files) if (file.lastModified() < cutoff) file.delete();
+    static void pruneStaleShares(File shareDir) {
+        long now = System.currentTimeMillis();
+        File[] files = shareDir.listFiles((dir, name) -> name.startsWith(SHARE_PREFIX) || name.startsWith(CLIPBOARD_PREFIX));
+        if (files == null) return;
+        for (File file : files) {
+            long age = file.getName().startsWith(CLIPBOARD_PREFIX) ? STALE_CLIPBOARD_AGE_MS : STALE_SHARE_AGE_MS;
+            if (file.lastModified() < now - age) file.delete();
+        }
     }
 
     private static PendingShareStore pendingStore(Context context) {

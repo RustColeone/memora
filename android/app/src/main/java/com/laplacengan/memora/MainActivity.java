@@ -60,7 +60,15 @@ public class MainActivity extends BridgeActivity {
 		// memo-viewport.js can draw phones in landscape at a smaller scale.
 		getBridge().getWebView().getSettings().setUseWideViewPort(true);
 		Log.i(LIFECYCLE_TAG, "activity-create restored=" + (savedInstanceState != null));
-		handleShareIntent(getIntent());
+		// A share is taken in once. After a renderer-death recreate() or a
+		// process-death restore, getIntent() is still the share that started
+		// the task (and so is a launch from Recents); it was stored in the
+		// persisted inbox the first time and is still waiting there if the page
+		// never took it, so handling it again would import it twice.
+		Intent launch = getIntent();
+		boolean fromHistory = launch != null
+				&& (launch.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+		if (savedInstanceState == null && !fromHistory) handleShareIntent(launch);
 	}
 
 	@Override
@@ -159,6 +167,17 @@ public class MainActivity extends BridgeActivity {
 	}
 
 	private boolean handleShareIntent(Intent intent) {
+		try {
+			return readShareIntent(intent);
+		} catch (RuntimeException malformed) {
+			// A sender's broken extras (BadParcelableException and the like) must
+			// not take the app down.
+			Log.w(LIFECYCLE_TAG, "share-intent-unreadable", malformed);
+			return false;
+		}
+	}
+
+	private boolean readShareIntent(Intent intent) {
 		if (intent == null) return false;
 		String action = intent.getAction();
 		if (!ShareIntentSupport.isShareAction(action)) return false;
@@ -180,7 +199,13 @@ public class MainActivity extends BridgeActivity {
 				if (uri != null) clipFiles.add(uri);
 			}
 		}
-		List<Uri> files = ShareIntentSupport.collectUris(single, multiple, clipFiles);
+		List<Uri> files = new ArrayList<>();
+		for (Uri uri : ShareIntentSupport.collectUris(single, multiple, clipFiles)) {
+			// Never Memora's own files: a sender could point at file:// paths or
+			// Memora's FileProvider to have it attach its private data.
+			if (ShareReceiverPlugin.isAcceptableShareUri(this, uri)) files.add(uri);
+			else Log.w(LIFECYCLE_TAG, "share-uri-rejected scheme=" + uri.getScheme());
+		}
 
 		String text = intent.getStringExtra(Intent.EXTRA_TEXT);
 		if (files.isEmpty() && (text == null || text.trim().isEmpty())) return false;

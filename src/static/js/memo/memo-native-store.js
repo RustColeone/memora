@@ -112,8 +112,11 @@
       if (!(await secretStored())) throw error;
     }
   }
+  // Errors propagate: "could not tell" (e.g. the desktop failing to unseal its
+  // key just now) must never read as "no key", which would set the databases
+  // aside and store a new key over the real one.
   async function secretStored() {
-    try { return !!(await plugin().isSecretStored()).result; } catch (_e) { return false; }
+    return !!(await plugin().isSecretStored()).result;
   }
 
   // One open database. Main, and each last-known-good copy, is a Connection.
@@ -208,11 +211,12 @@
       var P = plugin();
       var name = (await pointer()).name;
       var hasDb = await exists(name);
-      if (hasDb && !(await secretStored())) {
+      var stored = await secretStored();
+      if (hasDb && !stored) {
         state = 'locked';
         return { state: state, hasRecovery: !!(await readText(RECOVERY_FILE)) };
       }
-      if (!(await secretStored())) {
+      if (!stored) {
         // No key on this phone yet: databases already in the folder belong to
         // a key this phone never had, so they are set aside first.
         await setAside(await databaseFiles());
@@ -247,7 +251,7 @@
     // Locked phone: unlock with the recovery password.
     unlockWithRecoveryPassword: async function (password, schema) {
       var sealed = await readText(RECOVERY_FILE);
-      if (!sealed) throw new Error('No recovery password was set on the phone this data came from.');
+      if (!sealed) throw new Error('No recovery password was set on the device this data came from.');
       var bytes = await global.MemoCrypto.decryptWithPassword(global.MemoCrypto.fromBase64(sealed), password);
       // A key that opens nothing here (the locked case) is replaced.
       if (await secretStored()) { try { await plugin().clearEncryptionSecret(); } catch (_e) {} }
@@ -288,14 +292,13 @@
 
     hasRecoveryPassword: async function () { return !!(await readText(RECOVERY_FILE)); },
     setRecoveryPassword: async function (password) {
-      if (state !== 'ready' || !secret) throw new Error('The phone database is not open.');
+      if (state !== 'ready' || !secret) throw new Error('The database on this device is not open.');
       var sealed = await global.MemoCrypto.encryptWithPassword(new TextEncoder().encode(secret), password);
       await writeText(RECOVERY_FILE, global.MemoCrypto.toBase64(sealed));
     },
 
     // Last-known-good copies: separate databases under the same key.
     openCopy: async function (name, schema) { return new Connection(name).open(schema); },
-    copyExists: function (name) { return exists(name); },
     exists: exists,
     Connection: Connection
   };

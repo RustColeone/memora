@@ -1,14 +1,10 @@
-import json
-import logging
 import os
-from threading import RLock, Thread
+from threading import RLock
 
-from services.backup import BackupService
 from services.chat_store import ChatStore
 from services.db import init_db
 from services.db_converter import import_from_dir
 from services.doc_store import DocStore
-from services.export import ExportService
 from services.frontend import FrontendService
 from services.hashbook_store import HashbookStore
 from services.json_store import JsonStoreService
@@ -22,9 +18,6 @@ from services.operations_store import OperationsStore
 from services.upload import UploadService
 
 
-_log = logging.getLogger('chat_summarizer')
-
-
 class BackendContext:
     def __init__(self, base_dir: str, use_server_backend: bool):
         self.base_dir = base_dir
@@ -36,17 +29,8 @@ class BackendContext:
         self.data_dir = os.environ.get('MEMO_DATA_DIR') or os.path.join(self.base_dir, 'data')
         self.db_path = os.path.join(self.data_dir, 'memosystem.db')
 
-        # Keep these paths for backward-compat (backup service, LLM config fallback)
-        self.data_file = os.path.join(self.data_dir, 'memos.json')
-        self.finance_data_file = os.path.join(self.data_dir, 'finance.json')
-        self.chat_default_file = os.path.join(self.data_dir, 'chat.json')
-        self.chat_finance_file = os.path.join(self.data_dir, 'chat_finance.json')
-        self.hashbook_file = os.path.join(self.data_dir, 'hashbook.json')
+        # The LLM config's pre-SQLite home, read once to migrate it.
         self.llm_config_file = os.path.join(self.data_dir, 'llm_config.json')
-        self.operations_file = os.path.join(self.data_dir, 'operations.json')
-        self.operations_finance_file = os.path.join(self.data_dir, 'operations_finance.json')
-        self.snapshot_file = os.path.join(self.data_dir, 'snapshot.json')
-        self.snapshot_finance_file = os.path.join(self.data_dir, 'snapshot_finance.json')
         self.json_backup_dir = os.path.join(self.data_dir, '.json_backups')
 
         self.llm_provider = os.environ.get('LLM_PROVIDER', 'gemini')
@@ -57,15 +41,6 @@ class BackendContext:
         self.custom_api_key = os.environ.get('LLM_CUSTOM_API_KEY')
         self.custom_base_url = os.environ.get('LLM_CUSTOM_BASE_URL')
         self.llm_model = os.environ.get('LLM_MODEL')
-        self.llm_system_prompt = (
-            'You are an efficient assistant embedded in a personal memo system.'
-            ' You will be provide with a list of their memos.'
-            ' Sometimes the user may not provide the full context of their questions, make an educated guess.'
-            ' Sometimes what the user ask may not match exactly what is in the memos, try to find the closest match.'
-            ' Provide concise, helpful answers. If user asks to reference memos, you can reason over the conversation context only;'
-            ' you cannot actually read files unless explicitly given their content.'
-        )
-        self.llm_max_messages = int(os.environ.get('LLM_MAX_MESSAGES', '14'))
 
         os.makedirs(self.data_dir, exist_ok=True)
         os.makedirs(self.upload_folder, exist_ok=True)
@@ -107,8 +82,6 @@ class BackendContext:
         self.json_store = JsonStoreService(backup_root=self.json_backup_dir, max_backups_per_file=10)
 
         self.lock = RLock()
-        self._summary_inflight = set()
-        self._summary_rerun = set()
 
         # ----------------------------------------------------------------
         # Services
@@ -123,8 +96,6 @@ class BackendContext:
         self.operations_service = OperationsService(store=self.ops_store)
 
         self.memos_service = MemosService()
-        self.backup_service = BackupService()
-        self.export_service = ExportService()
         self.frontend_service = FrontendService()
 
         # LLM config — read from SQLite settings, fall back to JSON file
@@ -145,9 +116,6 @@ class BackendContext:
         # Traditional OCR helper (best-effort; gracefully disabled if backends missing)
         self.ocr_reader = OcrReader(languages=['en'])
 
-        # Kick off background summarization now that LLM is ready
-        self._start_background_summarization()
-
         print('✅ SQLite backend ready')
 
     def _read_llm_config_raw(self) -> dict:
@@ -165,14 +133,6 @@ class BackendContext:
         except Exception:
             pass
         return {}
-
-    def _read_json(self, path: str):
-        """Legacy helper — only used for files not yet migrated (e.g. LLM config)."""
-        return self.json_store.read_json(path, default={})
-
-    def _write_json(self, path: str, obj):
-        """Legacy helper."""
-        self.json_store.write_json(path, obj)
 
     # Variants whose entries are JSON documents in planner_entries rather than
     # the fixed memos/finance_entries schemas.
@@ -263,12 +223,6 @@ class BackendContext:
             'custom_base_url': cfg.get('custom_base_url') or self.custom_base_url or '',
         }
 
-    def data_file_for_variant(self, variant: str) -> str:
-        return self.finance_data_file if variant == 'finance' else self.data_file
-
-    def chat_file_for_variant(self, variant: str) -> str:
-        return self.chat_finance_file if variant == 'finance' else self.chat_default_file
-
     def journal_operation(self, op_type: str, entry_id: str, variant: str, data=None):
         """Append a sync operation to the log for a server-side CRUD mutation.
 
@@ -357,19 +311,20 @@ class BackendContext:
         """Public accessor for the entry store (callers hold self.lock)."""
         return self._store_for_variant(variant)
 
-    def upsert_entry_for_variant(self, entry, variant: str):
-        """Write one entry (no full-list rewrite)."""
-        with self.lock:
-            return self._store_for_variant(variant).upsert(entry, variant)
+    # Columns that can point at an upload: entry images and attachments, and
+    # the JSON of planner items, AI contacts (avatars) and chat messages.
+    _UPLOAD_REF_COLUMNS = (('memos', 'images'), ('memos', 'attachments'),
+                           ('finance_entries', 'images'), ('finance_entries', 'attachments'),
+                           ('planner_entries', 'data'), ('ai_contacts', 'data'), ('ai_messages', 'data'))
 
-    def image_url_in_use(self, url: str, exclude_id=None) -> bool:
-        """True when any memo or finance entry other than *exclude_id* still
-        references *url* (one indexed-free scan in SQLite, not a Python loop
-        over every entry)."""
-        needle = json.dumps(url, ensure_ascii=False)
-        for table in ('memos', 'finance_entries'):
+    def upload_url_in_use(self, url: str, exclude_id=None) -> bool:
+        """True when any entry other than *exclude_id* still points at *url*
+        (as /uploads/... or uploads/...), searched in SQL rather than a Python
+        loop over every entry."""
+        needle = url.lstrip('/') + '"'   # the JSON string's end: matches /uploads/x and uploads/x
+        for table, column in self._UPLOAD_REF_COLUMNS:
             row = self.db.fetchone(
-                f"SELECT 1 FROM {table} WHERE id != ? AND instr(images, ?) > 0 LIMIT 1",
+                f"SELECT 1 FROM {table} WHERE id != ? AND instr({column}, ?) > 0 LIMIT 1",
                 [exclude_id or '', needle])
             if row:
                 return True
@@ -378,145 +333,3 @@ class BackendContext:
     def get_memos_for_variant(self, variant: str):
         with self.lock:
             return self._store_for_variant(variant).get_all(variant)
-
-    def save_memos_for_variant(self, memos, variant: str):
-        with self.lock:
-            self._store_for_variant(variant).save_all(memos, variant)
-
-    def get_chat_store_for_variant(self, variant: str) -> dict:
-        """Return the full chat store (prompt + summaries + messages)."""
-        with self.lock:
-            return self.chat_store_service.get_store(variant)
-
-    def save_chat_store_for_variant(self, store: dict, variant: str):
-        """Persist the full chat store."""
-        with self.lock:
-            self.chat_store_service.save_store(store, variant)
-
-    def get_chat_for_variant(self, variant: str):
-        """Return only the messages list (backward-compatible)."""
-        return self.get_chat_store_for_variant(variant)["messages"]
-
-    def save_chat_for_variant(self, messages, variant: str):
-        """Save messages while preserving existing prompt and summaries."""
-        store = self.get_chat_store_for_variant(variant)
-        store["messages"] = messages if isinstance(messages, list) else []
-        self.save_chat_store_for_variant(store, variant)
-
-    def _make_summarize_fn(self):
-        """Return a callable(prompt: str) -> str using the configured LLM."""
-        from services.chat_reply import generate_llm_reply
-        cfg = self.get_llm_config()
-        provider = cfg.get('provider') or self.llm_provider
-        model = cfg.get('model') or self.llm_model
-        openai_key = cfg.get('openai_api_key') or self.openai_api_key
-        gemini_key = cfg.get('gemini_api_key') or self.gemini_api_key
-        deepseek_key = cfg.get('deepseek_api_key') or self.deepseek_api_key
-        extra_keys = self.provider_keys(cfg)
-        base_summary_tokens = int(os.environ.get('LLM_SUMMARY_BASE_MAX_TOKENS', '384'))
-        stage_multipliers = {
-            'day': 1,
-            'week': 4,
-            'month': 8,
-            'quarter': 16,
-            'year': 32,
-        }
-        _log.debug('_make_summarize_fn: provider=%s, model=%s', provider, model or '(default)')
-        system_prompt = (
-            'You are a summarization assistant. '
-            'Return only the summary text with no preamble or meta-commentary.'
-        )
-
-        def fn(prompt: str, stage: str = 'day') -> str:
-            max_output_tokens = base_summary_tokens * stage_multipliers.get(stage, 1)
-            return generate_llm_reply(
-                history_messages=[],
-                latest_user_text=prompt,
-                provider=provider,
-                model=model,
-                system_prompt=system_prompt,
-                openai_api_key=openai_key,
-                gemini_api_key=gemini_key,
-                deepseek_api_key=deepseek_key,
-                max_output_tokens=max_output_tokens,
-                **extra_keys,
-            )
-        return fn
-
-    def run_chat_summarization(self, variant: str):
-        """Run the summarization pipeline for one variant and persist if changed."""
-        import time
-        from services.chat_summary import run_summarization
-        _log.info('run_chat_summarization: START variant=%s', variant)
-        t0 = time.monotonic()
-        try:
-            store = self.get_chat_store_for_variant(variant)
-            all_entries = self.get_memos_for_variant(variant)
-            _log.debug('  loaded store: messages=%d, entries=%d',
-                       len(store.get('messages', [])), len(all_entries) if isinstance(all_entries, list) else -1)
-            llm_fn = self._make_summarize_fn()
-            updated, changed = run_summarization(store, all_entries, variant, llm_fn)
-            elapsed = time.monotonic() - t0
-            if changed:
-                self.save_chat_store_for_variant(updated, variant)
-                _log.info('run_chat_summarization: DONE variant=%s changed=True elapsed=%.2fs', variant, elapsed)
-                print(f'✅ Chat summaries updated for variant={variant}')
-            else:
-                _log.info('run_chat_summarization: DONE variant=%s changed=False elapsed=%.2fs', variant, elapsed)
-        except Exception as exc:
-            _log.exception('run_chat_summarization: FAILED variant=%s error=%s', variant, exc)
-            print(f'⚠️  Chat summarization failed for variant={variant}: {exc}')
-
-    def schedule_chat_summarization(self, variant: str):
-        """Schedule one background summarization pass for a variant.
-
-        If a run is already in flight, queue a single rerun so bursty chat activity
-        still ends with a fresh summarization pass without spawning duplicate workers.
-        """
-        with self.lock:
-            if variant in self._summary_inflight:
-                self._summary_rerun.add(variant)
-                _log.debug('schedule_chat_summarization: variant=%s already running; queued rerun', variant)
-                return
-            self._summary_inflight.add(variant)
-
-        def _worker():
-            _log.info('schedule_chat_summarization: worker started for variant=%s', variant)
-            while True:
-                try:
-                    self.run_chat_summarization(variant)
-                finally:
-                    with self.lock:
-                        if variant in self._summary_rerun:
-                            self._summary_rerun.discard(variant)
-                            _log.debug('schedule_chat_summarization: rerunning queued variant=%s', variant)
-                            continue
-                        self._summary_inflight.discard(variant)
-                        break
-            _log.info('schedule_chat_summarization: worker finished for variant=%s', variant)
-
-        Thread(target=_worker, daemon=True, name=f'chat-summarizer-{variant}').start()
-
-    def schedule_chat_summarization_if_due(self, variant: str, reason: str = '') -> bool:
-        """Schedule summarization only when the calendar day has rolled over."""
-        from services.chat_summary import should_run_rollover
-
-        store = self.get_chat_store_for_variant(variant)
-        if not should_run_rollover(store):
-            _log.debug('schedule_chat_summarization_if_due: variant=%s due=False reason=%s', variant, reason or '(none)')
-            return False
-
-        _log.info('schedule_chat_summarization_if_due: variant=%s due=True reason=%s', variant, reason or '(none)')
-        self.schedule_chat_summarization(variant)
-        return True
-
-    def _start_background_summarization(self):
-        """Kick off summarization for both variants in a daemon thread."""
-        def _run():
-            _log.info('Background summarization thread started')
-            for v in ('default', 'finance'):
-                self.schedule_chat_summarization_if_due(v, reason='startup')
-            _log.info('Background summarization thread finished')
-        t = Thread(target=_run, daemon=True, name='chat-summarizer')
-        _log.debug('Spawning chat-summarizer daemon thread')
-        t.start()

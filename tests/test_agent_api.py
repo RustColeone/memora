@@ -24,8 +24,6 @@ os.environ["MEMO_UPLOAD_DIR"] = os.path.join(BASE, "uploads")
 os.environ.pop("MEMO_SYNC_PASSWORD", None)
 sys.path.insert(0, os.path.join(REPO, "backend"))
 
-from backend_context import BackendContext  # noqa: E402
-BackendContext._start_background_summarization = lambda self: None   # no real AI calls in tests
 import server  # noqa: E402
 from services import ai_step  # noqa: E402
 
@@ -168,6 +166,15 @@ def main():
         for _ in range(10):
             c.get("/api/agent/v1/me", headers={"Authorization": "Bearer mk_guess"}, environ_base={"REMOTE_ADDR": "10.9.9.12"})
         check(c.get("/api/agent/v1/me", headers={"Authorization": "Bearer " + w["token"]}, environ_base={"REMOTE_ADDR": "10.9.9.12"}).status_code == 429, "wrong agent tokens hit the same limit")
+        # A valid agent token must not wipe the wrong sync passwords counted for its address.
+        mixed = {"REMOTE_ADDR": "10.9.9.13"}
+        for _ in range(9):
+            c.get("/api/memos", headers={"X-Sync-Password": "guess"}, environ_base=mixed)
+        check(c.get("/api/agent/v1/me", headers={"Authorization": "Bearer " + w["token"]}, environ_base=mixed).status_code == 200,
+              "a valid agent token still works from an address with wrong passwords")
+        c.get("/api/memos", headers={"X-Sync-Password": "guess"}, environ_base=mixed)
+        check(c.get("/api/memos", headers=owner, environ_base=mixed).status_code == 429,
+              "a valid agent token does not reset that address's wrong passwords")
         print(f"\nAll Agent API checks passed ({_checks} assertions).")
     finally:
         shutil.rmtree(BASE, ignore_errors=True)

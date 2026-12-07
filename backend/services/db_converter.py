@@ -31,6 +31,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import shutil
@@ -48,6 +49,7 @@ except ImportError:
     _here = os.path.dirname(os.path.abspath(__file__))
     sys.path.insert(0, os.path.dirname(_here))
     from services.db import Database
+from services.thumbnails import THUMB_DIRNAME
 
 
 # ---------------------------------------------------------------------------
@@ -133,13 +135,14 @@ def _import_memos(db: Database, entries: List[Dict], mode: str):
             updated_at,
             deleted,
             deleted_at_ms,
+            1 if e.get("safe") else 0,
         ))
 
     if mode == "replace":
         db.execute("DELETE FROM memos")
         db.executemany(
             "INSERT INTO memos (id,description,category,tags,images,attachments,image_meta,"
-            "created_at,updated_at,deleted,deleted_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "created_at,updated_at,deleted,deleted_at,safe) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             rows,
         )
     else:  # merge — newer updated_at wins
@@ -147,8 +150,8 @@ def _import_memos(db: Database, entries: List[Dict], mode: str):
             db.execute(
                 """
                 INSERT INTO memos (id,description,category,tags,images,attachments,image_meta,
-                    created_at,updated_at,deleted,deleted_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                    created_at,updated_at,deleted,deleted_at,safe)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(id) DO UPDATE SET
                     description  = CASE WHEN excluded.updated_at >= memos.updated_at THEN excluded.description  ELSE memos.description  END,
                     category     = CASE WHEN excluded.updated_at >= memos.updated_at THEN excluded.category     ELSE memos.category     END,
@@ -158,7 +161,8 @@ def _import_memos(db: Database, entries: List[Dict], mode: str):
                     image_meta   = CASE WHEN excluded.updated_at >= memos.updated_at THEN excluded.image_meta   ELSE memos.image_meta   END,
                     updated_at   = CASE WHEN excluded.updated_at >= memos.updated_at THEN excluded.updated_at   ELSE memos.updated_at   END,
                     deleted      = CASE WHEN excluded.updated_at >= memos.updated_at THEN excluded.deleted      ELSE memos.deleted      END,
-                    deleted_at   = CASE WHEN excluded.updated_at >= memos.updated_at THEN excluded.deleted_at   ELSE memos.deleted_at   END
+                    deleted_at   = CASE WHEN excluded.updated_at >= memos.updated_at THEN excluded.deleted_at   ELSE memos.deleted_at   END,
+                    safe         = CASE WHEN excluded.updated_at >= memos.updated_at THEN excluded.safe         ELSE memos.safe         END
                 """,
                 list(row),
             )
@@ -190,6 +194,7 @@ def _import_finance(db: Database, entries: List[Dict], mode: str):
             _j(e.get("attachments", [])),
             _j(e.get("imageMeta", {})),
             e.get("purchaseDate", ""),
+            e.get("sheet") or "General",
             _real(e.get("price")),
             _tax(e.get("tax")),
             _real(e.get("adjustment")),
@@ -206,8 +211,8 @@ def _import_finance(db: Database, entries: List[Dict], mode: str):
         db.execute("DELETE FROM finance_entries")
         db.executemany(
             "INSERT INTO finance_entries (id,description,category,tags,images,attachments,image_meta,"
-            "purchase_date,price,tax,adjustment,total,items,"
-            "created_at,updated_at,deleted,deleted_at,details) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "purchase_date,sheet,price,tax,adjustment,total,items,"
+            "created_at,updated_at,deleted,deleted_at,details) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             rows,
         )
     else:
@@ -215,9 +220,9 @@ def _import_finance(db: Database, entries: List[Dict], mode: str):
             db.execute(
                 """
                 INSERT INTO finance_entries (id,description,category,tags,images,attachments,image_meta,
-                    purchase_date,price,tax,adjustment,total,items,
+                    purchase_date,sheet,price,tax,adjustment,total,items,
                     created_at,updated_at,deleted,deleted_at,details)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(id) DO UPDATE SET
                     description   = CASE WHEN excluded.updated_at >= finance_entries.updated_at THEN excluded.description   ELSE finance_entries.description   END,
                     category      = CASE WHEN excluded.updated_at >= finance_entries.updated_at THEN excluded.category      ELSE finance_entries.category      END,
@@ -226,6 +231,7 @@ def _import_finance(db: Database, entries: List[Dict], mode: str):
                     attachments   = CASE WHEN excluded.updated_at >= finance_entries.updated_at THEN excluded.attachments   ELSE finance_entries.attachments   END,
                     image_meta    = CASE WHEN excluded.updated_at >= finance_entries.updated_at THEN excluded.image_meta    ELSE finance_entries.image_meta    END,
                     purchase_date = CASE WHEN excluded.updated_at >= finance_entries.updated_at THEN excluded.purchase_date ELSE finance_entries.purchase_date END,
+                    sheet         = CASE WHEN excluded.updated_at >= finance_entries.updated_at THEN excluded.sheet         ELSE finance_entries.sheet         END,
                     price         = CASE WHEN excluded.updated_at >= finance_entries.updated_at THEN excluded.price         ELSE finance_entries.price         END,
                     tax           = CASE WHEN excluded.updated_at >= finance_entries.updated_at THEN excluded.tax           ELSE finance_entries.tax           END,
                     adjustment    = CASE WHEN excluded.updated_at >= finance_entries.updated_at THEN excluded.adjustment    ELSE finance_entries.adjustment    END,
@@ -372,7 +378,7 @@ def _export_memos(db: Database) -> List[Dict]:
     rows = db.fetchall("SELECT * FROM memos ORDER BY created_at")
     out = []
     for r in rows:
-        out.append({
+        memo = {
             "id": r["id"],
             "description": r["description"] or "",
             "category": r["category"] or "",
@@ -384,7 +390,10 @@ def _export_memos(db: Database) -> List[Dict]:
             "createdAt": _ms_to_iso(r["created_at"]),
             "updatedAt": _ms_to_iso(r["updated_at"]),
             "deletedAt": _ms_to_iso(r["deleted_at"]),
-        })
+        }
+        if r["safe"]:
+            memo["safe"] = True   # a Safe note (privacy level 2), as the app writes it
+        out.append(memo)
     return out
 
 
@@ -401,6 +410,7 @@ def _export_finance(db: Database) -> List[Dict]:
             "attachments": _p(r["attachments"]) or [],
             "imageMeta": _p(r["image_meta"]) or {},
             "purchaseDate": r["purchase_date"] or "",
+            "sheet": r["sheet"] or "General",
             "price": r["price"],
             "tax": r["tax"],
             "adjustment": r["adjustment"],
@@ -486,21 +496,116 @@ def _export_chat(db: Database, variant: str) -> Dict:
     }
 
 
+# Assistant chat history in the app's format: {variant: [{id, role, content, ts}]},
+# kept in settings as chat_<variant> exactly as the app keeps it. The old server
+# chat window's messages (chat_messages table) ride along in the same shape.
+_CHAT_KEYS_SQL = ("SELECT key, value FROM settings WHERE key LIKE 'chat\\_%' ESCAPE '\\' "
+                  "AND key NOT LIKE 'chat\\_meta\\_%' ESCAPE '\\'")
+_CHAT_VARIANT = re.compile(r"^[a-z0-9_-]+$", re.IGNORECASE)
+
+
+def _export_chats(db: Database) -> Dict[str, List[Dict]]:
+    out: Dict[str, List[Dict]] = {}
+    for r in db.fetchall(_CHAT_KEYS_SQL):
+        messages = _p(r["value"])
+        # The app refuses a chat message without a string id, so none goes out.
+        messages = [m for m in messages if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]] if isinstance(messages, list) else []
+        if messages:
+            out[r["key"][len("chat_"):]] = messages
+    for m in db.fetchall("SELECT * FROM chat_messages ORDER BY created_at"):
+        messages = out.setdefault(m["variant"] or "default", [])
+        if not any(isinstance(x, dict) and x.get("id") == m["id"] for x in messages):
+            messages.append({"id": m["id"], "role": m["role"], "content": m["content"],
+                             "ts": _ms_to_iso(m["created_at"])})
+    return out
+
+
+def _is_legacy_chat(chat: Dict) -> bool:
+    """An old server bundle's chat section: {prompt, meta, summaries, messages}."""
+    return (isinstance(chat.get("prompt"), str) or isinstance(chat.get("meta"), dict)
+            or isinstance(chat.get("summaries"), dict))
+
+
+def _import_legacy_chat(db: Database, chat: Dict, variant: str, mode: str) -> int:
+    count = _import_chat_messages(db, [m for m in chat.get("messages") or [] if isinstance(m, dict) and m.get("id")], variant, mode)
+    _upsert_setting(db, f"chat_meta_{variant}", {
+        "prompt": chat.get("prompt", ""),
+        "meta": chat.get("meta", {}),
+        "summaries": chat.get("summaries", {}),
+    })
+    return count
+
+
+def _import_chats(db: Database, chat: Dict, mode: str) -> int:
+    """The app's chat section. Replace takes the backup's conversations; merge
+    adds messages by id. A backup without the section leaves chats alone."""
+    if mode == "replace":
+        db.execute(_CHAT_KEYS_SQL.replace("SELECT key, value", "DELETE"))
+        db.execute("DELETE FROM chat_messages")
+    count = 0
+    for variant, messages in chat.items():
+        if not isinstance(messages, list) or not _CHAT_VARIANT.match(str(variant)):
+            continue
+        key = "chat_" + variant
+        merged = messages
+        if mode == "merge":
+            row = db.fetchone("SELECT value FROM settings WHERE key=?", [key])
+            have = _p(row["value"]) if row else None
+            by_id: Dict[str, Dict] = {}
+            for m in (have if isinstance(have, list) else []) + messages:
+                if isinstance(m, dict) and m.get("id"):
+                    by_id[str(m["id"])] = m
+            merged = sorted(by_id.values(), key=lambda m: _iso_to_ms(m.get("ts") if isinstance(m.get("ts"), str) else None) or 0)
+        _upsert_setting(db, key, merged)
+        count += len(messages)
+    return count
+
+
+def _export_saved_searches(db: Database) -> List[Dict]:
+    row = db.fetchone("SELECT value FROM settings WHERE key='saved_searches'")
+    value = _p(row["value"]) if row else None
+    return value if isinstance(value, list) else []
+
+
+def _import_saved_searches(db: Database, searches: List, mode: str) -> int:
+    """Saved searches (Memo page smart folders): replace takes the backup's
+    list, merge adds by id, at most 100, as the app does."""
+    incoming = [s for s in searches if isinstance(s, dict) and isinstance(s.get("id"), str) and isinstance(s.get("name"), str)]
+    merged = incoming
+    if mode == "merge":
+        by_id = {s["id"]: s for s in _export_saved_searches(db) if isinstance(s, dict) and s.get("id")}
+        by_id.update({s["id"]: s for s in incoming})
+        merged = list(by_id.values())
+    _upsert_setting(db, "saved_searches", merged[:100])
+    return len(incoming)
+
+
 # ---------------------------------------------------------------------------
 # Bundle format
 # ---------------------------------------------------------------------------
+#
+# Interchangeable with the app's MemoStateDb.exportBundle()/importBundle():
+# memos, finance, planner, docs {vault, contacts, messages}, chat and
+# savedSearches mean the same in both. The server adds its sync log
+# (operations*, snapshot*) and upload hashbook, which the app ignores.
+# Device setup stays out: no sync settings, no AI keys (llm_config).
 
 BUNDLE_VERSION = 1
 
+# The app-wide document collections under "docs" (MemoStateDb EXTRA_DOC_VARIANTS).
+DOC_TABLES = {"vault": "vault_entries", "contacts": "ai_contacts", "messages": "ai_messages"}
+
 
 def _build_bundle(db: Database) -> Dict:
-    _llm_row = db.fetchone("SELECT value FROM settings WHERE key='llm_config'")
     return {
         "version": BUNDLE_VERSION,
         "exported_at": datetime.now(tz=timezone.utc).isoformat(),
         "memos": _export_memos(db),
         "finance": _export_finance(db),
         "planner": _export_planner(db),
+        "docs": {variant: _export_docs(db, table) for variant, table in DOC_TABLES.items()},
+        "chat": _export_chats(db),
+        "savedSearches": _export_saved_searches(db),
         "operations": _export_operations(db, "default"),
         "operations_finance": _export_operations(db, "finance"),
         "operations_planner": _export_operations(db, "planner"),
@@ -508,9 +613,6 @@ def _build_bundle(db: Database) -> Dict:
         "snapshot_finance": _export_snapshot(db, "finance"),
         "snapshot_planner": _export_snapshot(db, "planner"),
         "hashbook": _export_hashbook(db),
-        "chat": _export_chat(db, "default"),
-        "chat_finance": _export_chat(db, "finance"),
-        "llm_config": _p(_llm_row["value"] if _llm_row else None),
     }
 
 
@@ -594,31 +696,63 @@ def import_from_dir(db: Database, data_dir: str, mode: str = "merge") -> Dict[st
     return results
 
 
+def _valid_records(entries):
+    return isinstance(entries, list) and all(isinstance(e, dict) and isinstance(e.get('id'), str) and e['id'] for e in entries)
+
+
 def validate_bundle(bundle):
+    """Refuse a malformed backup before anything is written (a 400, not a crash)."""
     if not isinstance(bundle, dict) or bundle.get('version', 1) != 1:
         raise ValueError('Unsupported backup format')
     for key in ('memos', 'finance', 'planner'):
-        entries = bundle.get(key)
-        if entries is None:
-            continue
-        if not isinstance(entries, list) or any(not isinstance(e, dict) or not isinstance(e.get('id'), str) or not e['id'] for e in entries):
+        if bundle.get(key) is not None and not _valid_records(bundle[key]):
             raise ValueError('Invalid ' + key + ' records in backup')
+    docs = bundle.get('docs')
+    if docs is not None:
+        if not isinstance(docs, dict):
+            raise ValueError('Invalid docs section in backup')
+        for variant in DOC_TABLES:
+            if docs.get(variant) is not None and not _valid_records(docs[variant]):
+                raise ValueError('Invalid ' + variant + ' records in backup')
+    for key in ('operations', 'operations_finance', 'operations_planner'):
+        ops = bundle.get(key)
+        if ops is not None and (not isinstance(ops, list) or any(not isinstance(op, dict) for op in ops)):
+            raise ValueError('Invalid ' + key + ' in backup')
+    for key in ('snapshot', 'snapshot_finance', 'snapshot_planner', 'chat', 'chat_finance'):
+        if bundle.get(key) is not None and not isinstance(bundle[key], dict):
+            raise ValueError('Invalid ' + key + ' in backup')
+    hashbook = bundle.get('hashbook')
+    if hashbook is not None and (not isinstance(hashbook, dict) or any(not isinstance(v, dict) for v in hashbook.values())):
+        raise ValueError('Invalid hashbook in backup')
+    if bundle.get('savedSearches') is not None and not isinstance(bundle['savedSearches'], list):
+        raise ValueError('Invalid savedSearches in backup')
+
+
+def _export_docs(db, table):
+    from services.doc_store import DocStore
+    return DocStore(db, table).get_all()
 
 
 def _export_planner(db):
-    from services.doc_store import DocStore
-    return DocStore(db, 'planner_entries').get_all('planner')
+    return _export_docs(db, 'planner_entries')
 
 
 def _import_planner(db, entries, mode):
+    return _import_docs(db, 'planner_entries', entries, mode)
+
+
+def _import_docs(db, table, entries, mode):
+    """Document collections (planner, vault, contacts, messages): replace clears
+    the collection first; merge keeps whichever copy changed last."""
     from services.doc_store import DocStore
-    store = DocStore(db, 'planner_entries')
+    store = DocStore(db, table)
     if mode == 'replace':
-        db.execute('DELETE FROM planner_entries')
+        db.execute(f'DELETE FROM {table}')
     count = 0
     for entry in entries:
         incoming = dict(entry)
-        incoming['createdAt'] = incoming.get('createdAt') or _ms_to_iso(incoming.get('ts'))
+        ts = incoming.get('ts')
+        incoming['createdAt'] = incoming.get('createdAt') or (_ms_to_iso(ts) if isinstance(ts, (int, float)) else None)
         incoming['updatedAt'] = incoming.get('updatedAt') or incoming['createdAt']
         existing = store.get_one(entry['id'])
         if existing and mode == 'merge' and (_iso_to_ms(incoming['updatedAt']) or 0) < (_iso_to_ms(existing.get('updatedAt')) or 0):
@@ -649,6 +783,13 @@ def _import_bundle(db: Database, bundle: Dict, mode: str) -> Dict[str, int]:
     if bundle.get("planner") is not None:
         results['planner'] = _import_planner(db, bundle['planner'], mode)
 
+    # A collection missing from the backup (made before it existed) is left
+    # as it is; an explicit empty list means empty.
+    for variant, table in DOC_TABLES.items():
+        entries = (bundle.get("docs") or {}).get(variant)
+        if entries is not None:
+            results['docs.' + variant] = _import_docs(db, table, entries, mode)
+
     if bundle.get("operations") is not None:
         results["operations.default"] = _import_operations(db, bundle["operations"], "default", mode)
 
@@ -672,30 +813,19 @@ def _import_bundle(db: Database, bundle: Dict, mode: str) -> Dict[str, int]:
 
     chat = bundle.get("chat")
     if chat is not None:
-        results["chat_messages.default"] = _import_chat_messages(
-            db, chat.get("messages", []), "default", mode
-        )
-        _upsert_setting(db, "chat_meta_default", {
-            "prompt": chat.get("prompt", ""),
-            "meta": chat.get("meta", {}),
-            "summaries": chat.get("summaries", {}),
-        })
+        if _is_legacy_chat(chat):   # an older server backup
+            results["chat.default"] = _import_legacy_chat(db, chat, "default", mode)
+        else:
+            results["chat"] = _import_chats(db, chat, mode)
 
-    chat_fin = bundle.get("chat_finance")
-    if chat_fin is not None:
-        results["chat_messages.finance"] = _import_chat_messages(
-            db, chat_fin.get("messages", []), "finance", mode
-        )
-        _upsert_setting(db, "chat_meta_finance", {
-            "prompt": chat_fin.get("prompt", ""),
-            "meta": chat_fin.get("meta", {}),
-            "summaries": chat_fin.get("summaries", {}),
-        })
+    if bundle.get("chat_finance") is not None:   # older server backups only
+        results["chat.finance"] = _import_legacy_chat(db, bundle["chat_finance"], "finance", mode)
 
-    if bundle.get("llm_config") is not None:
-        _upsert_setting(db, "llm_config", bundle["llm_config"])
-        results["settings.llm_config"] = 1
+    if bundle.get("savedSearches") is not None:
+        results["savedSearches"] = _import_saved_searches(db, bundle["savedSearches"], mode)
 
+    # Older server backups carried llm_config (AI keys). Keys are this server's
+    # setup, not something a backup moves, so it is not restored.
     return results
 
 
@@ -755,8 +885,11 @@ def export_to_zip(db: Database, uploads_dir: Optional[str] = None, output=None) 
         zf.writestr(ENVELOPE_NAME, metadata)
         manifest['files'].append({'path': ENVELOPE_NAME, 'size': len(metadata), 'sha256': hashlib.sha256(metadata).hexdigest()})
         if uploads_dir and os.path.isdir(uploads_dir):
-            for root, _, files in os.walk(uploads_dir):
-                for fn in files:
+            for root, dirs, files in os.walk(uploads_dir):
+                if root == uploads_dir:
+                    # Cached thumbnails are rebuilt on demand; not part of a backup.
+                    dirs[:] = [d for d in dirs if d != THUMB_DIRNAME]
+                for fn in sorted(files):
                     abs_path = os.path.join(root, fn)
                     if os.path.islink(abs_path) or os.path.commonpath([os.path.realpath(abs_path), os.path.realpath(uploads_dir)]) != os.path.realpath(uploads_dir):
                         continue
@@ -819,10 +952,18 @@ def import_from_zips(db, archives, uploads_dir=None, mode='merge', after_import=
                     raise ValueError('Missing or oversized backup metadata')
                 bundle = json.loads(zf.read(ENVELOPE_NAME).decode('utf-8'))
                 validate_bundle(bundle)
+                # Parts of one set combine as the app combines them.
                 for key, value in bundle.items():
+                    if value is None:
+                        continue
                     if key in ('memos', 'finance', 'planner', 'operations', 'operations_finance', 'operations_planner'):
-                        if value is not None:
-                            combined.setdefault(key, []).extend(value)
+                        combined.setdefault(key, []).extend(value)
+                    elif key == 'docs':
+                        for variant, entries in value.items():
+                            if isinstance(entries, list):
+                                combined.setdefault('docs', {}).setdefault(variant, []).extend(entries)
+                    elif key == 'chat' and isinstance(combined.get('chat'), dict):
+                        combined['chat'] = {**combined['chat'], **value}
                     else:
                         combined[key] = value
                 manifest = None
@@ -842,7 +983,7 @@ def import_from_zips(db, archives, uploads_dir=None, mode='merge', after_import=
                             raise ValueError('Backup checksum mismatch')
                 for member in members:
                     name = member.filename
-                    if member.is_dir() or not name.startswith('uploads/'):
+                    if member.is_dir() or not name.startswith('uploads/') or name.startswith('uploads/' + THUMB_DIRNAME + '/'):
                         continue
                     content = zf.read(name)  # Checks CRC before touching existing data.
                     fd, temporary = tempfile.mkstemp(dir=staging)

@@ -92,22 +92,31 @@
     /* ---------- entryStore adapter: how the OperationQueue sees our data ---------- */
     // Registered on MemoContracts so the shared op-queue drives this page's model.
     const entryStore = {
+        variant: 'planner',
         getEntries() { return entries; },
         replaceAll(arr) { entries = Array.isArray(arr) ? arr : []; },
         save() { saveEntries(); },
         render() { emit('change'); },
     };
+    // Make Planner the active variant: MEMO_VARIANT, the queue's entryStore and
+    // (through MEMO_VARIANT) its queue/cursor change together in one
+    // synchronous step, with this page's entries loaded from the store, so a
+    // sync pass can never see one variant's name with another's data.
     function registerAdapter() {
+        window.MEMO_VARIANT = 'planner';
         if (window.MemoContracts && typeof window.MemoContracts.registerService === 'function') {
             window.MemoContracts.registerService('entryStore', entryStore);
         }
+        loadEntries();
+        normalizeEntries();
     }
+    function activate() { registerAdapter(); emit('change'); }
 
     /* ---------- mutation dispatch (op-queue when synced, local otherwise) ---------- */
     const nowIso = () => new Date().toISOString();
     function findEntry(id) { return entries.find((e) => e.id === id) || null; }
 
-    // Local apply mirrors OperationQueue.applyOperationLocally so both paths
+    // Local apply mirrors OperationQueue._applyOpToEntries so both paths
     // produce identically-shaped entries (last-write-wins per entry).
     function applyLocally(type, id, data) {
         if (type === 'create') {
@@ -124,7 +133,9 @@
         const q = window.OperationQueue;
         if (q && q.deviceId != null) {
             // Routes through the event log: applies locally, enqueues, saves, renders.
-            q.addOperation(type, id, data ? { data } : {});
+            // Always the planner collection: a delete committed by its Undo timer
+            // can fire after the user has already switched to another tab.
+            q.addOperation(type, id, data ? { data } : {}, { variant: 'planner' });
         } else {
             applyLocally(type, id, data);
             saveEntries();
@@ -233,9 +244,7 @@
         const sdb = window.MemoStateDb;
         if (sdb && typeof sdb.init === 'function') { try { await sdb.init(); } catch (e) { /* fall back to localStorage */ } }
         registerAdapter();
-        loadEntries();
-        normalizeEntries();
-        if (window.OperationQueue) { window.OperationQueue.reloadQueue(); window.OperationQueue.init(); }
+        if (window.OperationQueue) window.OperationQueue.init();
         emit('change');
         // Detect the sync server + start the op-queue in the BACKGROUND. This used
         // to be awaited here, so entering the planner stalled on a network round-
@@ -454,7 +463,7 @@
     }
 
     window.Planner.Store = {
-        Dates, COLORS, uid, on, emit, persist, reload,
+        Dates, COLORS, uid, on, emit, persist, reload, activate,
         load, getSettings, setSettings, get state() { return selectors; },
         eventsForDate, countByDate, addEvent, updateEvent, deleteEvent, occursOn, isRepeating, skipOccurrence, REPEATS,
         deleteWithUndo, isPending, pendingKeys, flushPending, milestoneKey, milestonesOf, updateMilestone, updateProject,

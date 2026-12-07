@@ -1,5 +1,6 @@
 package com.laplacengan.memora;
 
+import android.app.Activity;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Build;
@@ -78,12 +79,14 @@ public class NativeUiPlugin extends Plugin {
     /** The Back-gesture edges in CSS px; the page asks once it has loaded. */
     @PluginMethod
     public void getGestureEdges(PluginCall call) {
-        getActivity().runOnUiThread(() -> {
+        Activity activity = getActivity();
+        if (activity == null) { call.reject("Memora is not on screen"); return; }
+        activity.runOnUiThread(() -> {
             // Without edge-to-edge (before Android 15) the system consumes the
             // insets above the WebView's parent, so the listener may never run:
             // read the window's own insets instead.
             if (gestureLeftDp < 0 || gestureRightDp < 0) {
-                WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(getActivity().getWindow().getDecorView());
+                WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(activity.getWindow().getDecorView());
                 if (insets != null) {
                     Insets gestures = insets.getInsets(WindowInsetsCompat.Type.systemGestures());
                     float density = getContext().getResources().getDisplayMetrics().density;
@@ -133,9 +136,11 @@ public class NativeUiPlugin extends Plugin {
         darkNavigationIcons = call.getBoolean("darkNavigationIcons", sharedDarkIcons);
         hasSystemBarTheme = true;
 
-        getActivity().runOnUiThread(() -> {
+        Activity activity = getActivity();
+        if (activity == null) { call.reject("Memora is not on screen"); return; }
+        activity.runOnUiThread(() -> {
             try {
-                applySystemBarTheme();
+                applySystemBarTheme(activity);
                 call.resolve();
             } catch (Exception error) {
                 call.reject("System bar update failed: " + error.getMessage());
@@ -188,9 +193,11 @@ public class NativeUiPlugin extends Plugin {
                 return;
         }
 
-        getActivity().runOnUiThread(() -> {
+        Activity activity = getActivity();
+        if (activity == null) { call.reject("Memora is not on screen"); return; }
+        activity.runOnUiThread(() -> {
             try {
-                View target = getActivity().getWindow().getDecorView();
+                View target = activity.getWindow().getDecorView();
                 JSObject result = new JSObject();
                 // performHapticFeedback honors Android's touch-feedback preference
                 // and needs no VIBRATE permission.
@@ -205,14 +212,15 @@ public class NativeUiPlugin extends Plugin {
     @Override
     protected void handleOnResume() {
         super.handleOnResume();
-        if (!hasSystemBarTheme || getActivity() == null) return;
-        getActivity().runOnUiThread(() -> {
-            try { applySystemBarTheme(); } catch (Exception ignored) {}
+        Activity activity = getActivity();
+        if (!hasSystemBarTheme || activity == null) return;
+        activity.runOnUiThread(() -> {
+            try { applySystemBarTheme(activity); } catch (Exception ignored) {}
         });
     }
 
-    private void applySystemBarTheme() {
-        Window window = getActivity().getWindow();
+    private void applySystemBarTheme(Activity activity) {
+        Window window = activity.getWindow();
         // Edge to edge on every version: the bars are transparent and the
         // window/WebView background shows through. (The status/navigation bar
         // colour setters are deprecated in Android 15 and not used.)

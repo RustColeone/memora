@@ -19,6 +19,9 @@
   var KIND_PASSWORD = 1;
   var KIND_KEY = 2;
   var ITERATIONS = 600000; // OWASP's 2023 PBKDF2-SHA256 guidance
+  // The iteration count is read from the file. A crafted header must not be
+  // able to make opening a file run key derivation for minutes.
+  var MAX_ITERATIONS = 5000000;
 
   function subtle() {
     var c = global.crypto && global.crypto.subtle;
@@ -39,7 +42,6 @@
     for (var i = 0; i < MAGIC.length; i++) if (b[i] !== MAGIC[i]) return false;
     return true;
   }
-  function envelopeKind(data) { return isEnvelope(data) ? toBytes(data)[8] : 0; }
   // Just the 8-byte magic, for sniffing the start of a chosen file.
   function hasMagic(data) {
     var b = toBytes(data);
@@ -96,7 +98,6 @@
     ITERATIONS: ITERATIONS,
     isEnvelope: isEnvelope,
     hasMagic: hasMagic,
-    isPasswordEnvelope: function (data) { return envelopeKind(data) === KIND_PASSWORD; },
     randomKey: function () { return randomBytes(32); },
     toBase64: function (bytes) {
       var b = toBytes(bytes), s = '';
@@ -110,12 +111,13 @@
     },
     // Password envelopes: backups, database file exports, the recovery key.
     encryptWithPassword: async function (plain, password, iterations) {
-      var salt = randomBytes(16), n = iterations || ITERATIONS;
+      var salt = randomBytes(16), n = Math.min(iterations || ITERATIONS, MAX_ITERATIONS);
       return seal(KIND_PASSWORD, await passwordKey(password, salt, n, ['encrypt']), n, salt, plain);
     },
     decryptWithPassword: function (data, password) {
       return open(data, function (kind, iterations, salt) {
         if (kind !== KIND_PASSWORD) throw new Error('This file is not protected by a password.');
+        if (!iterations || iterations > MAX_ITERATIONS) throw new Error('This file is not a valid encrypted Memora file.');
         return passwordKey(password, salt, iterations, ['decrypt']);
       });
     },

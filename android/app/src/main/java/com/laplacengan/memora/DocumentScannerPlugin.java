@@ -25,6 +25,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * "Scan documents": Google's ML Kit document scanner (Google Play services) runs
@@ -67,10 +68,23 @@ public class DocumentScannerPlugin extends Plugin {
                 .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
                 .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
                 .build();
+        Activity activity = getActivity();
+        if (activity == null || launcher == null) {
+            call.reject("Memora is not on screen", "SCAN_UNAVAILABLE");
+            return;
+        }
         pending = call;
         GmsDocumentScanning.getClient(options)
-                .getStartScanIntent(getActivity())
-                .addOnSuccessListener(sender -> launcher.launch(new IntentSenderRequest.Builder(sender).build()))
+                .getStartScanIntent(activity)
+                .addOnSuccessListener(sender -> {
+                    try {
+                        launcher.launch(new IntentSenderRequest.Builder(sender).build());
+                    } catch (RuntimeException error) {
+                        PluginCall failed = pending;
+                        pending = null;
+                        if (failed != null) failed.reject("The document scanner could not open: " + error.getMessage(), "SCAN_UNAVAILABLE");
+                    }
+                })
                 .addOnFailureListener(error -> {
                     PluginCall failed = pending;
                     pending = null;
@@ -89,35 +103,65 @@ public class DocumentScannerPlugin extends Plugin {
             call.resolve(cancelled);
             return;
         }
-        GmsDocumentScanningResult result = GmsDocumentScanningResult.fromActivityResultIntent(activityResult.getData());
+        GmsDocumentScanningResult result;
+        try {
+            result = GmsDocumentScanningResult.fromActivityResultIntent(activityResult.getData());
+        } catch (RuntimeException error) {
+            result = null;
+        }
         if (result == null || result.getPages() == null) {
             call.reject("The scanner returned no pages", "SCAN_EMPTY");
             return;
         }
+        final java.util.List<GmsDocumentScanningResult.Page> pages = result.getPages();
         ExecutorService executor = reader;
         if (executor == null) {
+            deletePages(pages);
             call.reject("The scanner is shutting down", "SCAN_INTERRUPTED");
             return;
         }
-        executor.execute(() -> {
-            JSArray out = new JSArray();
-            try {
-                for (GmsDocumentScanningResult.Page page : result.getPages()) {
-                    Uri uri = page.getImageUri();
-                    JSObject item = new JSObject();
-                    item.put("data", Base64.encodeToString(readBounded(uri), Base64.NO_WRAP));
-                    item.put("mime", "image/jpeg");
-                    out.put(item);
-                    deleteIfCacheFile(uri);
+        try {
+            executor.execute(() -> {
+                JSArray out = new JSArray();
+                try {
+                    for (GmsDocumentScanningResult.Page page : pages) {
+                        Uri uri = page.getImageUri();
+                        JSObject item = new JSObject();
+                        item.put("data", Base64.encodeToString(readBounded(uri), Base64.NO_WRAP));
+                        item.put("mime", "image/jpeg");
+                        out.put(item);
+                        deleteIfCacheFile(uri);
+                    }
+                    JSObject resolved = new JSObject();
+                    resolved.put("cancelled", false);
+                    resolved.put("pages", out);
+                    call.resolve(resolved);
+                } catch (OutOfMemoryError error) {
+                    // Twenty large pages as Base64 can exceed the heap; an
+                    // uncaught OOM on this thread would end the app.
+                    out = null;
+                    call.reject("The scanned pages are too large to bring in at once; scan fewer pages", "SCAN_TOO_LARGE");
+                } catch (Throwable error) {
+                    call.reject("The scanned pages could not be read", "SCAN_READ_FAILED");
+                } finally {
+                    // Every path: the pages are read, or will never be.
+                    deletePages(pages);
                 }
-                JSObject resolved = new JSObject();
-                resolved.put("cancelled", false);
-                resolved.put("pages", out);
-                call.resolve(resolved);
-            } catch (IOException | RuntimeException error) {
-                call.reject("The scanned pages could not be read", "SCAN_READ_FAILED");
-            }
-        });
+            });
+        } catch (RejectedExecutionException closing) {
+            deletePages(pages);
+            call.reject("The scanner is shutting down", "SCAN_INTERRUPTED");
+        }
+    }
+
+    private void deletePages(java.util.List<GmsDocumentScanningResult.Page> pages) {
+        if (pages == null) return;
+        for (GmsDocumentScanningResult.Page page : pages) {
+            try {
+                Uri uri = page.getImageUri();
+                if (uri != null) deleteIfCacheFile(uri);
+            } catch (Throwable ignored) {}
+        }
     }
 
     private byte[] readBounded(Uri uri) throws IOException {

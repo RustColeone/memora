@@ -253,7 +253,7 @@
     if (/PLAY_SERVICES|UNSUPPORTED/.test(code)) return tr('toolUnsupported', 'This tool needs Google Play services, which is unavailable on this device.');
     if (/MODEL|DOWNLOAD|NETWORK/.test(code)) return tr('toolNeedsModel', 'The on-device model is not ready yet. Connect to the internet once and try again.');
     if (/FILE_NOT_FOUND|MISSING|INVALID_PATH/.test(code)) return tr('toolMissingFile', 'The stored image could not be found.');
-    if (/TIMEOUT/.test(code)) return tr('toolTimeout', 'That took too long. Try again when the phone is less busy.');
+    if (/TIMEOUT/.test(code)) return tr('toolTimeout', 'That took too long. Try again when the device is less busy.');
     if (/BUSY/.test(code)) return tr('toolBusy', 'Another tool is still working. Try again in a moment.');
     return tr('toolFailed', 'That tool could not run on this image.');
   }

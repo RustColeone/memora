@@ -56,7 +56,9 @@
   function applyAvailability() {
     try {
       if (typeof document !== 'undefined' && document.body) {
-        document.body.classList.toggle('no-ai-key', !isConfigured());
+        // Chat also works through the sync server's own AI (memo-chats.js).
+        var serverAi = !!(global.MemoChats && global.MemoChats.serverAiOn && global.MemoChats.serverAiOn());
+        document.body.classList.toggle('no-ai-key', !isConfigured() && !serverAi);
       }
     } catch (_e) { /* ignore */ }
   }

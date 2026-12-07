@@ -23,8 +23,6 @@ os.environ["MEMO_UPLOAD_DIR"] = os.path.join(BASE, "uploads")
 os.environ.pop("MEMO_SYNC_PASSWORD", None)
 sys.path.insert(0, os.path.join(REPO, "backend"))
 
-from backend_context import BackendContext  # noqa: E402
-BackendContext._start_background_summarization = lambda self: None
 import server  # noqa: E402
 
 _checks = 0

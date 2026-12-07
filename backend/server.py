@@ -10,7 +10,6 @@ mimetypes.add_type('text/javascript', '.mjs')
 
 from api import (
     create_agent_blueprint,
-    create_backup_blueprint,
     create_chat_blueprint,
     create_config_blueprint,
     create_export_blueprint,
@@ -78,7 +77,6 @@ def create_app():
 
     @app.before_request
     def handle_preflight():
-        print(f'📨 {request.method} {request.path} from {request.remote_addr}')
         if request.method == 'OPTIONS':
             return jsonify({'status': 'OK'})
 
@@ -113,7 +111,6 @@ def create_app():
     app.register_blueprint(create_upload_blueprint(context, app))
     app.register_blueprint(create_ocr_blueprint(context, app))
     app.register_blueprint(create_export_blueprint(context))
-    app.register_blueprint(create_backup_blueprint(context))
     app.register_blueprint(create_agent_blueprint(context))
     app.register_blueprint(create_mods_blueprint(context))
     app.register_blueprint(create_frontend_blueprint(context))

@@ -3,6 +3,19 @@
 // Each row supplies en / es / fr / de / zh; no runtime translation service.
 
 MemoI18n.addMessages([
+  // Proposals banner (memo-chats.js renderBanner)
+  ['1 proposal from {name}','1 propuesta de {name}','1 proposition de {name}','1 Vorschlag von {name}','来自 {name} 的 1 项提议'],
+  ['{count} proposals from {name}','{count} propuestas de {name}','{count} propositions de {name}','{count} Vorschläge von {name}','来自 {name} 的 {count} 项提议'],
+  ['{count} proposals from {name} and {others} more','{count} propuestas de {name} y {others} más','{count} propositions de {name} et {others} autres','{count} Vorschläge von {name} und {others} weiteren','来自 {name} 等 {others} 位的 {count} 项提议'],
+  ['Review','Revisar','Examiner','Ansehen','查看'],
+  ['Dismiss','Descartar','Ignorer','Ausblenden','关闭'],
+
+  // Restore: partial or incomplete backup sets merge only (memo-backup-ui.js)
+  ['Not every part of this backup set is selected, so it can only be merged: entries are added or updated, and nothing on this device is deleted.','No están seleccionadas todas las partes de esta copia, así que solo se puede combinar: se añaden o actualizan entradas y no se borra nada de este dispositivo.','Toutes les parties de cette sauvegarde ne sont pas sélectionnées : elle ne peut être que fusionnée. Les entrées sont ajoutées ou mises à jour, rien n’est supprimé sur cet appareil.','Nicht alle Teile dieser Sicherung sind ausgewählt, daher kann sie nur zusammengeführt werden: Einträge werden hinzugefügt oder aktualisiert, auf diesem Gerät wird nichts gelöscht.','未选择此备份集的全部部分，因此只能合并：会添加或更新条目，不会删除此设备上的任何内容。'],
+  ['This backup does not hold your whole library (it was limited to some pages or dates, or files were missing when it was made), so it can only be merged: entries are added or updated, and nothing on this device is deleted.','Esta copia no contiene toda tu biblioteca (se limitó a algunas páginas o fechas, o faltaban archivos al crearla), así que solo se puede combinar: se añaden o actualizan entradas y no se borra nada de este dispositivo.','Cette sauvegarde ne contient pas toute votre bibliothèque (limitée à certaines pages ou dates, ou des fichiers manquaient lors de sa création) : elle ne peut être que fusionnée. Les entrées sont ajoutées ou mises à jour, rien n’est supprimé sur cet appareil.','Diese Sicherung enthält nicht deine ganze Bibliothek (sie war auf einige Seiten oder Daten beschränkt, oder beim Erstellen fehlten Dateien), daher kann sie nur zusammengeführt werden: Einträge werden hinzugefügt oder aktualisiert, auf diesem Gerät wird nichts gelöscht.','此备份不包含你的完整资料库（仅限部分页面或日期，或创建时缺少文件），因此只能合并：会添加或更新条目，不会删除此设备上的任何内容。'],
+  // Desktop: the stored key could not be unsealed just now (memo-storage-ui.js)
+  ['Your entries are untouched. Memora could not unlock its stored key just now. Try again in a moment, or restart the computer if this keeps happening.','Tus entradas están intactas. Memora no pudo desbloquear su clave guardada ahora mismo. Inténtalo de nuevo en un momento o reinicia el ordenador si sigue pasando.','Vos entrées sont intactes. Memora n’a pas pu déverrouiller sa clé enregistrée pour le moment. Réessayez dans un instant, ou redémarrez l’ordinateur si cela continue.','Deine Einträge sind unverändert. Memora konnte seinen gespeicherten Schlüssel gerade nicht entsperren. Versuche es gleich noch einmal oder starte den Computer neu, wenn es weiter passiert.','你的条目完好无损。Memora 暂时无法解锁已保存的密钥。请稍后重试；如果持续出现，请重启电脑。'],
+
 
   ['Edited copy added. Review and save the entry.','Copia editada añadida. Revisa y guarda la entrada.','Copie modifiée ajoutée. Vérifiez et enregistrez l’entrée.','Bearbeitete Kopie hinzugefügt. Eintrag prüfen und speichern.','已添加编辑后的副本。请检查并保存条目。'],
 
@@ -445,6 +458,10 @@ MemoI18n.addMessages([
   ['Clean up similar photos works in the Android app, after Auto-organize has analyzed your images.','Limpiar fotos parecidas funciona en la app de Android, después de que la organización automática analice tus imágenes.','Le nettoyage des photos similaires fonctionne dans l’app Android, une fois les images analysées.','Ähnliche Fotos aufräumen funktioniert in der Android-App, nachdem das automatische Ordnen deine Bilder analysiert hat.','“清理相似照片”适用于 Android 应用，需先完成自动整理分析。'],
   ['{n} photos are still being analyzed and are not compared yet.','{n} fotos todavía se están analizando y aún no se comparan.','{n} photos sont encore en cours d’analyse et pas encore comparées.','{n} Fotos werden noch analysiert und noch nicht verglichen.','{n} 张照片仍在分析中，尚未比较。'],
   ['Keep','Conservar','Garder','Behalten','保留'],
+  ['Bin','Papelera','Corbeille','Papierkorb','回收站'],
+  ['Entry','Entrada','Entrée','Eintrag','条目'],
+  ['(No description)','(Sin descripción)','(Sans description)','(Keine Beschreibung)','（无描述）'],
+  ['No','No','Non','Nein','否'],
   ['Save the current view','Guardar la vista actual','Enregistrer la vue actuelle','Aktuelle Ansicht speichern','保存当前视图'],
   ['Name','Nombre','Nom','Name','名称'],
   ['Only entries from','Solo entradas de','Seulement les entrées de','Nur Einträge aus','仅限此时间的条目'],

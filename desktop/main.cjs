@@ -67,37 +67,65 @@ function dpapi(op, base64) {
   const script = 'Add-Type -AssemblyName System.Security; [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::' + op +
     '([Convert]::FromBase64String($env:MEMORA_DPAPI_IN), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser))';
   return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
-    { env: Object.assign({}, process.env, { MEMORA_DPAPI_IN: base64 }), windowsHide: true, encoding: 'utf8' }).trim();
+    { env: Object.assign({}, process.env, { MEMORA_DPAPI_IN: base64 }), windowsHide: true, encoding: 'utf8', timeout: 30000 }).trim();
+}
+// Linux without a keyring: safeStorage "encrypts" with a fixed key
+// (basic_text), which protects nothing, so it counts as unavailable.
+function protectedStorageAvailable() {
+  if (!safeStorage.isEncryptionAvailable()) return false;
+  if (process.platform === 'linux' && typeof safeStorage.getSelectedStorageBackend === 'function') {
+    try { if (safeStorage.getSelectedStorageBackend() === 'basic_text') return false; } catch (_e) {}
+  }
+  return true;
 }
 const secretCache = new Map();
+const secretFile = name => path.join(SECRETS(), name);
 function writeSecret(name, value) {
   fs.mkdirSync(SECRETS(), { recursive: true });
   let text;
   if (process.platform === 'win32') text = 'dpapi:' + dpapi('Protect', Buffer.from(value, 'utf8').toString('base64'));
-  else if (safeStorage.isEncryptionAvailable()) text = 'safe:' + safeStorage.encryptString(value).toString('base64');
+  else if (protectedStorageAvailable()) text = 'safe:' + safeStorage.encryptString(value).toString('base64');
   else throw new Error('This computer offers no protected storage for the database key.');
-  const file = path.join(SECRETS(), name);
+  const file = secretFile(name);
   fs.writeFileSync(file + '.tmp', text, 'utf8');
   fs.renameSync(file + '.tmp', file);
   secretCache.set(name, value);
 }
+// null only when no secret is stored. A stored secret that cannot be unsealed
+// right now (PowerShell slow or blocked, the keyring locked) throws instead:
+// the page must show "try again", never treat the key as missing and offer to
+// start over with a new one.
 function readSecret(name) {
   if (secretCache.has(name)) return secretCache.get(name);
+  let text;
+  try { text = fs.readFileSync(secretFile(name), 'utf8'); }
+  catch (error) { if (error && error.code === 'ENOENT') return null; throw unsealError(name, error); }
+  let value;
   try {
-    const text = fs.readFileSync(path.join(SECRETS(), name), 'utf8');
-    let value = null;
     if (text.startsWith('dpapi:')) value = Buffer.from(dpapi('Unprotect', text.slice(6)), 'base64').toString('utf8');
     else if (text.startsWith('safe:')) value = safeStorage.decryptString(Buffer.from(text.slice(5), 'base64'));
-    if (value) secretCache.set(name, value);
-    return value;
-  } catch (error) {
-    if (process.env.MEMORA_SQL_TRACE) console.log('[trace] readSecret failed', name, String(error && error.message || error).slice(0, 300));
-    return null;
-  }
+    else throw new Error('unknown format');
+  } catch (error) { throw unsealError(name, error); }
+  if (!value) throw unsealError(name, new Error('empty'));
+  secretCache.set(name, value);
+  return value;
 }
+function unsealError(name, cause) {
+  if (process.env.MEMORA_SQL_TRACE) console.log('[trace] readSecret failed', name, String(cause && cause.message || cause).slice(0, 300));
+  const error = new Error('Memora could not unlock its stored key just now (' + String(cause && (cause.code || cause.message) || cause).slice(0, 120) +
+    '). Your data is untouched. Close other programs or restart the computer, then try again.');
+  error.code = 'SECRET_UNSEAL_FAILED';
+  return error;
+}
+const secretStored = name => fs.existsSync(secretFile(name));
 function forgetSecret(name) {
   secretCache.delete(name);
-  try { fs.unlinkSync(path.join(SECRETS(), name)); } catch (_e) {}
+  // The database key is never deleted: a database set aside under it (Start
+  // fresh, a recovery-password unlock) stays openable with the kept copy.
+  try {
+    if (name === 'db-passphrase') fs.renameSync(secretFile(name), secretFile(name) + '.replaced-' + Date.now());
+    else fs.unlinkSync(secretFile(name));
+  } catch (_e) {}
 }
 
 // ── sqlite.* : the CapacitorSQLite calls memo-native-store.js makes ──
@@ -118,22 +146,37 @@ const sqlite = {
     return { values: list };
   },
   setEncryptionSecret: ({ passphrase }) => { writeSecret('db-passphrase', passphrase); return {}; },
-  isSecretStored: () => ({ result: !!readSecret('db-passphrase') }),
+  // A sealed key on disk counts as stored even when it cannot be unsealed
+  // this moment; open() then fails with a retryable error instead.
+  isSecretStored: () => ({ result: secretStored('db-passphrase') }),
   clearEncryptionSecret: () => { forgetSecret('db-passphrase'); return {}; },
-  createConnection: ({ database, encrypted }) => { connections.set(database, { db: null, encrypted: encrypted !== false }); return {}; },
+  createConnection: ({ database, encrypted }) => {
+    sqlite.close({ database });
+    connections.set(database, { db: null, encrypted: encrypted !== false });
+    return {};
+  },
   open: ({ database }) => {
     const c = connections.get(database) || { encrypted: true };
+    if (c.db) { try { c.db.close(); } catch (_e) {} c.db = null; }
+    // Read the key before opening, so a failure leaves no handle behind.
+    const secret = c.encrypted ? readSecret('db-passphrase') : null;
+    if (c.encrypted && !secret) throw new Error('No passphrase stored for ' + database);
     fs.mkdirSync(DATABASES(), { recursive: true });
     const db = new Database(dbFile(database));
-    if (c.encrypted) {
-      const secret = readSecret('db-passphrase');
-      if (!secret) { db.close(); throw new Error('No passphrase stored for ' + database); }
-      db.pragma("cipher='sqlcipher'");
-      db.pragma('legacy=4');
-      db.pragma('key=' + "'" + secret.replace(/'/g, "''") + "'");
+    try {
+      if (c.encrypted) {
+        db.pragma("cipher='sqlcipher'");
+        db.pragma('legacy=4');
+        db.pragma('key=' + "'" + secret.replace(/'/g, "''") + "'");
+      }
+      db.pragma('journal_mode = WAL');
+      db.prepare('SELECT count(*) FROM sqlite_master').get();   // throws now if the key is wrong
+    } catch (error) {
+      // A wrong key must not leave the file open (Windows would keep it
+      // locked, so the store could not set it aside).
+      try { db.close(); } catch (_e) {}
+      throw error;
     }
-    db.pragma('journal_mode = WAL');
-    db.prepare('SELECT count(*) FROM sqlite_master').get();   // throws now if the key is wrong
     c.db = db;
     connections.set(database, c);
     return {};
@@ -158,11 +201,13 @@ const sqlite = {
 };
 
 // ── fs.* : the Filesystem calls (DATA directory = <userData>/files) ──
-// Paths are relative to <userData>/files, or file: URIs from getUri; either
-// way they must stay inside the app's data folder.
+// Paths are relative to MemoraData/files, or file: URIs from getUri; either
+// way they must stay inside MemoraData (files + databases), never its secrets
+// folder, the mods folder or a sibling such as <AppData>/MemoraX.
+const isInside = (dir, full) => { const rel = path.relative(dir, full); return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
 const toPath = p => {
-  const full = /^file:/i.test(p) ? require('node:url').fileURLToPath(p) : path.normalize(path.join(FILES(), p));
-  if (!full.startsWith(userData())) throw new Error('Outside the app folder');
+  const full = path.resolve(/^file:/i.test(p) ? require('node:url').fileURLToPath(p) : path.join(FILES(), p));
+  if (!isInside(DATA(), full) || full === SECRETS() || isInside(SECRETS(), full)) throw new Error('Outside the app folder');
   return full;
 };
 // The layout matches the phone's (<data>/files/MemoSystem beside
@@ -178,6 +223,9 @@ const files = {
 
 // ── http.request : every request to another address ──
 async function httpRequest({ url, method, headers, body, timeoutMs }) {
+  // Only web requests: net.fetch also reads file: URLs, and any script in the
+  // page (mods included) can call this.
+  if (!/^https?:\/\//i.test(String(url || ''))) return { error: 'Only http and https addresses are allowed.' };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 120000);
   try {
@@ -192,6 +240,9 @@ async function httpRequest({ url, method, headers, body, timeoutMs }) {
 
 // ── reminders.* : Planner reminders as Windows notifications ──
 let reminderTimers = [], openedFromReminder = false;
+// Shown notifications stay referenced until clicked or dismissed: one that is
+// garbage-collected loses its click handler.
+const shownReminders = new Set();
 const reminders = {
   status: () => ({ enabled: Notification.isSupported(), approximate: false }),
   enable: () => reminders.status(),
@@ -207,7 +258,15 @@ const reminders = {
       if (!(due > now - 60000) || due - now > 24 * 3600e3 * 24) continue;   // past, or beyond setTimeout's range
       reminderTimers.push(setTimeout(() => {
         const n = new Notification({ title: ev.channel || 'Memora', body: ev.body || 'An event is coming up.' });
-        n.on('click', () => { openedFromReminder = true; if (win) { win.show(); win.focus(); win.webContents.send('memora:reminder-open'); } });
+        const release = () => shownReminders.delete(n);
+        n.on('click', () => {
+          release();
+          openedFromReminder = true;
+          if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); win.webContents.send('memora:reminder-open'); }
+        });
+        n.on('close', release);
+        n.on('failed', release);
+        shownReminders.add(n);
         n.show();
       }, Math.max(0, due - now)));
     }
@@ -262,7 +321,11 @@ function syncPassword() {
   return pw;
 }
 async function describeServer() {
-  if (!serverInfo) return { running: false, password: readSecret('sync-password') };
+  if (!serverInfo) {
+    let password = null;
+    try { password = readSecret('sync-password'); } catch (_e) {}
+    return { running: false, password };
+  }
   const urls = lanAddresses().map(ip => `http://${ip}:${serverInfo.port}`);
   const QRCode = require('qrcode');
   const pairing = urls[0] ? JSON.stringify({ memora: 1, url: urls[0], password: serverInfo.password }) : null;
@@ -300,6 +363,7 @@ function startOn(port) {
     delete env.ELECTRON_RUN_AS_NODE;
     const proc = spawn(cmd, args.concat(['--host', '0.0.0.0', '--port', String(port), '--base-dir', baseDir]), { env, windowsHide: true });
     serverProc = proc;
+    recordServerPid(proc, cmd);
     let settled = false, log = '';
     const fail = (message, code) => {
       if (settled) return;
@@ -323,6 +387,7 @@ function startOn(port) {
     proc.on('error', error => { clearTimeout(timer); fail('Could not start the sync server: ' + error.message); });
     proc.on('exit', code => {
       clearTimeout(timer);
+      clearServerPid(proc.pid);
       const wasRunning = !!serverInfo && serverProc === proc;
       if (serverProc === proc) { serverProc = null; serverInfo = null; }
       if (!settled) {
@@ -343,14 +408,54 @@ const server = {
     if (!starting) starting = startOnFreePort().finally(() => { starting = null; });
     return starting;
   },
-  stop: () => { const proc = serverProc; serverProc = null; serverInfo = null; if (proc) stopProcess(proc); return { running: false }; },
-  newPassword: () => { forgetSecret('sync-password'); return { password: syncPassword() }; }
+  stop: () => { const proc = serverProc; serverProc = null; serverInfo = null; if (proc) stopProcess(proc); return { running: false }; }
 };
 function stopProcess(proc) {
   try {
-    if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 15000 });
     else proc.kill('SIGTERM');
   } catch (_e) {}
+  clearServerPid(proc.pid);
+}
+
+// A server left running by a crashed or killed app would hold its port (and
+// the server folder) forever, and the next start would move to another port.
+// Its pid is written down while it runs; at launch a recorded pid that is
+// still a memora-server process is stopped first. Never a python dev server:
+// a reused pid could belong to anything running Python.
+const pidFile = () => path.join(userData(), 'memora-server.pid');
+function recordServerPid(proc, cmd) {
+  if (!proc.pid) return;
+  try { fs.writeFileSync(pidFile(), JSON.stringify({ pid: proc.pid, image: path.basename(cmd) })); } catch (_e) {}
+}
+function clearServerPid(pid) {
+  try { if (JSON.parse(fs.readFileSync(pidFile(), 'utf8')).pid === pid) fs.unlinkSync(pidFile()); } catch (_e) {}
+}
+function processImage(pid) {
+  try {
+    if (process.platform === 'win32') {
+      const line = execFileSync('tasklist', ['/FI', 'PID eq ' + pid, '/FO', 'CSV', '/NH'], { windowsHide: true, encoding: 'utf8', timeout: 15000 });
+      const m = /^"([^"]+)","(\d+)"/m.exec(line);
+      return m && Number(m[2]) === pid ? m[1] : null;
+    }
+    return execFileSync('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', timeout: 15000 }).trim().split('/').pop() || null;
+  } catch (_e) { return null; }
+}
+function killStaleServer() {
+  let record;
+  try { record = JSON.parse(fs.readFileSync(pidFile(), 'utf8')); } catch (_e) { return; }
+  const pid = Number(record && record.pid);
+  const expected = process.platform === 'win32' ? 'memora-server.exe' : 'memora-server';
+  if (Number.isInteger(pid) && pid > 0 && record.image === expected) {
+    const image = processImage(pid);
+    if (image && image.toLowerCase() === expected) {
+      try {
+        if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 15000 });
+        else process.kill(pid, 'SIGTERM');
+      } catch (_e) {}
+    }
+  }
+  try { fs.unlinkSync(pidFile()); } catch (_e) {}
 }
 
 // ── wiring ──
@@ -375,8 +480,6 @@ handle('reminders', reminders);
 handle('server', server);
 handle('mods', mods);
 ipcMain.handle('http:request', (_event, options) => httpRequest(options || {}));
-ipcMain.handle('app:info', () => ({ version: app.getVersion(), platform: process.platform, packaged }));
-ipcMain.handle('app:openExternal', (_event, url) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); return {}; });
 
 function createWindow() {
   win = new BrowserWindow({
@@ -399,6 +502,7 @@ else {
     if (process.platform === 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }].concat(packaged ? [] : [{ role: 'viewMenu' }])));
     else if (!packaged) Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'viewMenu' }, { role: 'editMenu' }]));
     else Menu.setApplicationMenu(null);
+    killStaleServer();
     serveApp();
     // Backups and exports are downloads: Windows asks where to save each one.
     // Tests set MEMORA_DOWNLOAD_DIR to save them straight into a folder.

@@ -40,16 +40,6 @@
     return savedServerUrl || 'http://localhost:5050';
   }
 
-  function injectStyles(cssFiles) {
-    var staticBase = getStaticBase();
-    (cssFiles || []).forEach(function (fileName) {
-      var link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = staticBase + fileName;
-      document.head.appendChild(link);
-    });
-  }
-
   function hideCapacitorOnlyElements(selectors) {
     (selectors || []).forEach(function (selector) {
       var nodeList = document.querySelectorAll(selector);
@@ -65,9 +55,6 @@
 
     global.API_BASE = resolveApiBase();
     global.STATIC_BASE = staticBase;
-    global.__MEMO_TEMPLATE_LOADS_SCRIPTS__ = true;
-
-    injectStyles(opts.cssFiles || []);
 
     var capacitorScript = document.createElement('script');
     capacitorScript.src = staticBase + 'js/memo/memo-capacitor.js';
@@ -92,41 +79,8 @@
     document.head.appendChild(capacitorScript);
   }
 
-  function loadAppScripts(files) {
-    var staticBase = global.STATIC_BASE || getStaticBase();
-    var queue = (files || []).slice();
-
-    function appendNext() {
-      if (!queue.length) {
-        return;
-      }
-
-      var fileName = queue.shift();
-      var script = document.createElement('script');
-      script.src = staticBase + fileName;
-      script.async = false;
-      script.defer = false;
-
-      script.onload = function () {
-        appendNext();
-      };
-
-      script.onerror = function () {
-        try {
-          console.error('Failed to load script:', script.src);
-        } catch (_ignored) {}
-        appendNext();
-      };
-
-      document.body.appendChild(script);
-    }
-
-    appendNext();
-  }
-
   global.MemoBootstrap = {
     initHead: initHead,
-    loadAppScripts: loadAppScripts,
     getStaticBase: getStaticBase,
     resolveApiBase: resolveApiBase
   };

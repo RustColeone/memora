@@ -1,5 +1,7 @@
 package com.laplacengan.memora;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
@@ -19,6 +21,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.security.KeyStore;
 
+import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -40,11 +43,19 @@ import javax.crypto.spec.GCMParameterSpec;
 @CapacitorPlugin(name = "VaultKey")
 public class VaultKeyPlugin extends Plugin {
 
+    // Two Keystore slots. The active one seals the blob the web layer holds;
+    // protect() makes its new key in the other slot and switches only after
+    // the user authenticated and the new blob exists, so a cancelled prompt
+    // leaves the old key and blob working.
     private static final String KEY_ALIAS = "memora_vault_key";
+    private static final String KEY_ALIAS_B = "memora_vault_key_b";
+    private static final String PREFS = "memora_vault_key";
+    private static final String PREF_ACTIVE = "active_alias";
     private static final String TRANSFORMATION = "AES/GCM/NoPadding";
 
     private final Object promptLock = new Object();
     private PluginCall pendingCall;
+    private Runnable pendingAbandon;
 
     /** Strong biometrics everywhere; on Android 11+ the device credential too. */
     private static int promptAuthenticators() {
@@ -65,13 +76,25 @@ public class VaultKeyPlugin extends Plugin {
         return store;
     }
 
-    private static SecretKey existingKey() throws Exception {
-        KeyStore.Entry entry = keyStore().getEntry(KEY_ALIAS, null);
+    private SharedPreferences prefs() {
+        return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    private String activeAlias() {
+        return KEY_ALIAS_B.equals(prefs().getString(PREF_ACTIVE, KEY_ALIAS)) ? KEY_ALIAS_B : KEY_ALIAS;
+    }
+
+    private static String otherAlias(String alias) {
+        return KEY_ALIAS.equals(alias) ? KEY_ALIAS_B : KEY_ALIAS;
+    }
+
+    private static SecretKey existingKey(String alias) throws Exception {
+        KeyStore.Entry entry = keyStore().getEntry(alias, null);
         return entry instanceof KeyStore.SecretKeyEntry ? ((KeyStore.SecretKeyEntry) entry).getSecretKey() : null;
     }
 
-    private static SecretKey createKey() throws Exception {
-        KeyGenParameterSpec.Builder spec = new KeyGenParameterSpec.Builder(KEY_ALIAS,
+    private static SecretKey createKey(String alias) throws Exception {
+        KeyGenParameterSpec.Builder spec = new KeyGenParameterSpec.Builder(alias,
                 KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
@@ -88,8 +111,8 @@ public class VaultKeyPlugin extends Plugin {
         return generator.generateKey();
     }
 
-    private static void deleteKey() {
-        try { keyStore().deleteEntry(KEY_ALIAS); } catch (Exception ignored) { }
+    private static void deleteKey(String alias) {
+        try { keyStore().deleteEntry(alias); } catch (Exception ignored) { }
     }
 
     @PluginMethod
@@ -99,7 +122,7 @@ public class VaultKeyPlugin extends Plugin {
         result.put("available", status == BiometricManager.BIOMETRIC_SUCCESS);
         result.put("status", status);
         boolean hasKey;
-        try { hasKey = existingKey() != null; } catch (Exception e) { hasKey = false; }
+        try { hasKey = existingKey(activeAlias()) != null; } catch (Exception e) { hasKey = false; }
         result.put("hasKey", hasKey);
         call.resolve(result);
     }
@@ -111,14 +134,18 @@ public class VaultKeyPlugin extends Plugin {
         if (secret == null || secret.isEmpty()) { call.reject("secret is required"); return; }
         final byte[] plain;
         try { plain = Base64.decode(secret, Base64.NO_WRAP); } catch (IllegalArgumentException e) { call.reject("secret must be base64"); return; }
+        // A fresh key each time protection is turned on, so an old sealed blob
+        // can never be opened again once it is replaced. It goes into the
+        // spare slot: the current key stays until the new one has sealed.
+        final String current = activeAlias();
+        final String next = otherAlias(current);
         Cipher cipher;
         try {
-            // A fresh key each time protection is turned on, so an old sealed
-            // blob can never be opened again after it is replaced.
-            deleteKey();
+            deleteKey(next);
             cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(Cipher.ENCRYPT_MODE, createKey());
+            cipher.init(Cipher.ENCRYPT_MODE, createKey(next));
         } catch (Exception error) {
+            deleteKey(next);
             call.reject("Fingerprint unlock is not available: " + error.getMessage(), "VAULT_KEY_UNAVAILABLE");
             return;
         }
@@ -128,8 +155,11 @@ public class VaultKeyPlugin extends Plugin {
             JSObject result = new JSObject();
             result.put("iv", Base64.encodeToString(authenticated.getIV(), Base64.NO_WRAP));
             result.put("data", Base64.encodeToString(sealed, Base64.NO_WRAP));
+            // Authenticated and sealed: the new key becomes the active one.
+            if (!prefs().edit().putString(PREF_ACTIVE, next).commit()) throw new IllegalStateException("Could not save the key choice");
+            deleteKey(current);
             return result;
-        });
+        }, () -> deleteKey(next));
     }
 
     /** Open { iv, data } after authentication; resolves { secret } or { invalidated: true }. */
@@ -138,16 +168,17 @@ public class VaultKeyPlugin extends Plugin {
         String iv = call.getString("iv"), data = call.getString("data");
         if (iv == null || data == null) { call.reject("iv and data are required"); return; }
         final byte[] sealed;
+        final String alias = activeAlias();
         Cipher cipher;
         try {
             sealed = Base64.decode(data, Base64.NO_WRAP);
-            SecretKey key = existingKey();
+            SecretKey key = existingKey(alias);
             if (key == null) { resolveInvalidated(call); return; }
             cipher = Cipher.getInstance(TRANSFORMATION);
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)));
         } catch (KeyPermanentlyInvalidatedException invalidated) {
             // A fingerprint was added or the screen lock removed: the key is gone for good.
-            deleteKey();
+            deleteKey(alias);
             resolveInvalidated(call);
             return;
         } catch (Exception error) {
@@ -156,14 +187,23 @@ public class VaultKeyPlugin extends Plugin {
         }
         prompt(call, cipher, call.getString("title", "Unlock the Vault"), (authenticated) -> {
             JSObject result = new JSObject();
-            result.put("secret", Base64.encodeToString(authenticated.doFinal(sealed), Base64.NO_WRAP));
+            try {
+                result.put("secret", Base64.encodeToString(authenticated.doFinal(sealed), Base64.NO_WRAP));
+            } catch (AEADBadTagException mismatch) {
+                // The blob was sealed by another key (an older build replaced the
+                // key, then the prompt was cancelled): it can never open again.
+                // The web layer then asks for the Vault password and seals anew.
+                result.put("invalidated", true);
+            }
             return result;
-        });
+        }, null);
     }
 
     @PluginMethod
     public void forget(PluginCall call) {
-        deleteKey();
+        deleteKey(KEY_ALIAS);
+        deleteKey(KEY_ALIAS_B);
+        prefs().edit().remove(PREF_ACTIVE).apply();
         call.resolve();
     }
 
@@ -175,16 +215,20 @@ public class VaultKeyPlugin extends Plugin {
 
     private interface CipherWork { JSObject run(Cipher cipher) throws Exception; }
 
-    private void prompt(PluginCall call, Cipher cipher, String title, CipherWork work) {
+    /** abandon (may be null) runs when the prompt ends without the work succeeding. */
+    private void prompt(PluginCall call, Cipher cipher, String title, CipherWork work, Runnable abandon) {
+        Runnable onAbandon = abandon != null ? abandon : () -> { };
         FragmentActivity activity = getActivity() instanceof FragmentActivity ? (FragmentActivity) getActivity() : null;
-        if (activity == null) { call.reject("Fingerprint unlock needs an active screen"); return; }
+        if (activity == null) { onAbandon.run(); call.reject("Fingerprint unlock needs an active screen"); return; }
         if (availability() != BiometricManager.BIOMETRIC_SUCCESS) {
+            onAbandon.run();
             call.reject("Set up a fingerprint or screen lock to use this", "VAULT_KEY_UNAVAILABLE");
             return;
         }
         synchronized (promptLock) {
-            if (pendingCall != null) { call.reject("Another unlock is already in progress"); return; }
+            if (pendingCall != null) { onAbandon.run(); call.reject("Another unlock is already in progress"); return; }
             pendingCall = call;
+            pendingAbandon = onAbandon;
         }
         BiometricPrompt prompt = new BiometricPrompt(activity, ContextCompat.getMainExecutor(activity),
                 new BiometricPrompt.AuthenticationCallback() {
@@ -197,6 +241,7 @@ public class VaultKeyPlugin extends Plugin {
                             if (crypto == null || crypto.getCipher() == null) throw new IllegalStateException("No unlocked key");
                             finished.resolve(work.run(crypto.getCipher()));
                         } catch (Exception error) {
+                            onAbandon.run();
                             finished.reject("Fingerprint unlock failed: " + error.getMessage(), "VAULT_KEY_FAILED");
                         }
                     }
@@ -205,6 +250,7 @@ public class VaultKeyPlugin extends Plugin {
                     public void onAuthenticationError(int errorCode, CharSequence message) {
                         PluginCall finished = takePending();
                         if (finished == null) return;
+                        onAbandon.run();
                         JSObject result = new JSObject();
                         result.put("cancelled", true);
                         result.put("errorCode", errorCode);
@@ -223,11 +269,11 @@ public class VaultKeyPlugin extends Plugin {
                     prompt.authenticate(promptInfo(title, BiometricManager.Authenticators.BIOMETRIC_STRONG), crypto);
                 } catch (Exception error) {
                     PluginCall finished = takePending();
-                    if (finished != null) finished.reject("Unable to start fingerprint unlock: " + error.getMessage());
+                    if (finished != null) { onAbandon.run(); finished.reject("Unable to start fingerprint unlock: " + error.getMessage()); }
                 }
             } catch (Exception error) {
                 PluginCall finished = takePending();
-                if (finished != null) finished.reject("Unable to start fingerprint unlock: " + error.getMessage());
+                if (finished != null) { onAbandon.run(); finished.reject("Unable to start fingerprint unlock: " + error.getMessage()); }
             }
         });
     }
@@ -246,8 +292,16 @@ public class VaultKeyPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
-        PluginCall pending = takePending();
-        if (pending != null) pending.reject("Fingerprint unlock was interrupted");
+        Runnable abandon;
+        PluginCall pending;
+        synchronized (promptLock) {
+            abandon = pendingAbandon;
+            pending = takePending();
+        }
+        if (pending != null) {
+            if (abandon != null) abandon.run();
+            pending.reject("Fingerprint unlock was interrupted");
+        }
         super.handleOnDestroy();
     }
 
@@ -255,6 +309,7 @@ public class VaultKeyPlugin extends Plugin {
         synchronized (promptLock) {
             PluginCall call = pendingCall;
             pendingCall = null;
+            pendingAbandon = null;
             return call;
         }
     }

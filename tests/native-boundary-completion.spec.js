@@ -29,7 +29,7 @@ for (const setup of [
     await page.evaluate(() => document.getElementById('settingsDlg').showModal());
     const serverSection = page.locator('#serverSyncSection');
     if (await serverSection.evaluate(section => section.classList.contains('collapsed'))) {
-      await serverSection.locator('h3').click();
+      await page.locator('#settingsDlg [data-settings-row="sync"]').click();
     }
 
     const warning = page.locator('#serverTransportWarning');

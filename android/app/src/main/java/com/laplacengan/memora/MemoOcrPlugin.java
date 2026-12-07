@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -60,15 +61,6 @@ public class MemoOcrPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void getAvailability(PluginCall call) {
-        // The plugin (and thus native ML Kit) is present on Android; models fetch
-        // on demand. The web build has no plugin, so it simply never calls this.
-        JSObject result = new JSObject();
-        result.put("available", true);
-        call.resolve(result);
-    }
-
-    @PluginMethod
     public void recognize(PluginCall call) {
         final String b64 = call.getString("imageBase64", "");
         if (b64 == null || b64.isEmpty()) { call.reject("imageBase64 is required"); return; }
@@ -88,68 +80,78 @@ public class MemoOcrPlugin extends Plugin {
         // (name on the left, price on the right) can be put back together.
         final boolean withLines = Boolean.TRUE.equals(call.getBoolean("lines", false));
 
-        executor.execute(() -> {
-            Bitmap bmp = null;
-            try {
-                String clean = b64.contains(",") ? b64.substring(b64.indexOf(',') + 1) : b64;
-                byte[] bytes = Base64.decode(clean, Base64.DEFAULT);
-                bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-                if (bmp == null) { call.reject("The image could not be decoded"); return; }
-                InputImage input = InputImage.fromBitmap(bmp, 0);
+        try {
+            executor.execute(() -> recognizeNow(call, b64, langs, withLines));
+        } catch (RejectedExecutionException closing) {
+            // The plugin was destroyed (activity recreated); a crash here would
+            // take the app down, so the call just fails.
+            call.reject("Text recognition is shutting down; try again");
+        }
+    }
 
-                String bestText = "";
-                String bestLang = "latin";
-                Text bestResult = null;
-                JSObject perLang = new JSObject();
-                String lastError = null;
-                for (String lang : langs) {
-                    TextRecognizer recognizer = TextRecognition.getClient(optionsForLanguage(lang));
-                    try {
-                        Text result = Tasks.await(recognizer.process(input), PROCESS_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-                        String text = (result == null || result.getText() == null) ? "" : result.getText();
-                        perLang.put(lang, text);
-                        if (text.length() > bestText.length()) { bestText = text; bestLang = lang; bestResult = result; }
-                    } catch (Exception error) {
-                        lastError = error.getMessage();   // model may still be downloading, or Play Services missing
-                    } finally {
-                        try { recognizer.close(); } catch (Exception ignored) {}
-                    }
-                }
+    private void recognizeNow(PluginCall call, String b64, List<String> langs, boolean withLines) {
+        Bitmap bmp = null;
+        try {
+            String clean = b64.contains(",") ? b64.substring(b64.indexOf(',') + 1) : b64;
+            byte[] bytes = Base64.decode(clean, Base64.DEFAULT);
+            bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            if (bmp == null) { call.reject("The image could not be decoded"); return; }
+            InputImage input = InputImage.fromBitmap(bmp, 0);
 
-                if (bestText.isEmpty() && perLang.length() == 0) {
-                    call.reject(lastError != null ? lastError : "Text recognition is unavailable");
-                    return;
+            String bestText = "";
+            String bestLang = "latin";
+            Text bestResult = null;
+            JSObject perLang = new JSObject();
+            String lastError = null;
+            for (String lang : langs) {
+                TextRecognizer recognizer = TextRecognition.getClient(optionsForLanguage(lang));
+                try {
+                    Text result = Tasks.await(recognizer.process(input), PROCESS_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                    String text = (result == null || result.getText() == null) ? "" : result.getText();
+                    perLang.put(lang, text);
+                    if (text.length() > bestText.length()) { bestText = text; bestLang = lang; bestResult = result; }
+                } catch (Exception error) {
+                    lastError = error.getMessage();   // model may still be downloading, or Play Services missing
+                } finally {
+                    try { recognizer.close(); } catch (Exception ignored) {}
                 }
-                JSObject response = new JSObject();
-                response.put("text", bestText);
-                response.put("language", bestLang);
-                response.put("results", perLang);
-                if (withLines && bestResult != null) {
-                    JSArray lines = new JSArray();
-                    for (Text.TextBlock block : bestResult.getTextBlocks()) {
-                        for (Text.Line line : block.getLines()) {
-                            Rect box = line.getBoundingBox();
-                            if (box == null) continue;
-                            JSObject l = new JSObject();
-                            l.put("text", line.getText());
-                            l.put("left", box.left);
-                            l.put("top", box.top);
-                            l.put("right", box.right);
-                            l.put("bottom", box.bottom);
-                            lines.put(l);
-                        }
-                    }
-                    response.put("lines", lines);
-                    response.put("width", bmp.getWidth());
-                    response.put("height", bmp.getHeight());
-                }
-                call.resolve(response);
-            } catch (Exception error) {
-                call.reject("OCR failed: " + error.getMessage());
-            } finally {
-                if (bmp != null && !bmp.isRecycled()) bmp.recycle();
             }
-        });
+
+            if (bestText.isEmpty() && perLang.length() == 0) {
+                call.reject(lastError != null ? lastError : "Text recognition is unavailable");
+                return;
+            }
+            JSObject response = new JSObject();
+            response.put("text", bestText);
+            response.put("language", bestLang);
+            response.put("results", perLang);
+            if (withLines && bestResult != null) {
+                JSArray lines = new JSArray();
+                for (Text.TextBlock block : bestResult.getTextBlocks()) {
+                    for (Text.Line line : block.getLines()) {
+                        Rect box = line.getBoundingBox();
+                        if (box == null) continue;
+                        JSObject l = new JSObject();
+                        l.put("text", line.getText());
+                        l.put("left", box.left);
+                        l.put("top", box.top);
+                        l.put("right", box.right);
+                        l.put("bottom", box.bottom);
+                        lines.put(l);
+                    }
+                }
+                response.put("lines", lines);
+                response.put("width", bmp.getWidth());
+                response.put("height", bmp.getHeight());
+            }
+            call.resolve(response);
+        } catch (OutOfMemoryError error) {
+            call.reject("The image is too large to read");
+        } catch (Throwable error) {
+            call.reject("OCR failed: " + error.getMessage());
+        } finally {
+            if (bmp != null && !bmp.isRecycled()) bmp.recycle();
+        }
     }
 
     @Override

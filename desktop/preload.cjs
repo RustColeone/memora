@@ -12,11 +12,9 @@ contextBridge.exposeInMainWorld('MemoDesktop', {
     'executeSet', 'beginTransaction', 'commitTransaction', 'rollbackTransaction', 'close', 'closeConnection']),
   fs: group('fs', ['readFile', 'writeFile', 'mkdir', 'getUri', 'rename']),
   reminders: group('reminders', ['status', 'enable', 'settings', 'consumeOpen', 'replace']),
-  server: group('server', ['status', 'start', 'stop', 'newPassword']),
+  server: group('server', ['status', 'start', 'stop']),
   mods: group('mods', ['list', 'openFolder']),
   http: { request: options => call('http:request', options) },
-  info: () => call('app:info'),
-  openExternal: url => call('app:openExternal', url),
   on: (event, callback) => {
     const channel = { 'reminder-open': 'memora:reminder-open', 'server-stopped': 'memora:server-stopped' }[event];
     if (channel) ipcRenderer.on(channel, () => callback());

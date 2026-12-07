@@ -239,7 +239,7 @@
     if (!box) {
       box = document.createElement('div');
       box.id = 'modsSection';
-      box.className = 'settings-section mods-section';
+      box.className = 'settings-section mods-section collapsed';
       content.appendChild(box);
     }
     var h = host();

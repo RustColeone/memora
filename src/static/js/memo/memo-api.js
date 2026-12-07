@@ -32,10 +32,6 @@
     return global.MODE || 'local';
   }
 
-  function isAbsoluteHttpUrl(url) {
-    return typeof url === 'string' && /^https?:\/\//i.test(url);
-  }
-
   async function nativeFetch(url, options) {
     if (global.MemoTransport) return global.MemoTransport.request(url, options || {}, getApiBase());
     return fetch(url, options);
@@ -110,37 +106,6 @@
   function variantQuery() {
     var variant = getVariant();
     return variant === 'default' ? '' : ('?variant=' + encodeURIComponent(variant));
-  }
-
-  function getVisibleIds() {
-    var variant = getVariant();
-    var visibleIds = [];
-
-    try {
-      if (variant === 'finance') {
-        var rows = document.querySelectorAll('table.listtable tbody tr');
-        rows.forEach(function (row) {
-          var id = row.getAttribute('data-id');
-          if (id) visibleIds.push(id);
-        });
-
-        if (!visibleIds.length && global.MemoVariant && typeof global.MemoVariant.__lastFiltered === 'function') {
-          visibleIds = global.MemoVariant.__lastFiltered().map(function (entry) { return entry.id; });
-        }
-      } else {
-        var cards = document.querySelectorAll('.feed .card');
-        cards.forEach(function (card) {
-          var id = card.getAttribute('data-id');
-          if (id) visibleIds.push(id);
-        });
-
-        if (!visibleIds.length && global.MemoVariant && typeof global.MemoVariant.__lastFiltered === 'function') {
-          visibleIds = global.MemoVariant.__lastFiltered().map(function (entry) { return entry.id; });
-        }
-      }
-    } catch (_ignored) {}
-
-    return Array.from(new Set(visibleIds)).slice(0, 100);
   }
 
   var ServerAPI = {

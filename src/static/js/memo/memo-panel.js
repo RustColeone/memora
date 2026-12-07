@@ -656,17 +656,6 @@
     setValue('panelGapColor', _opts.gapColor);
     setValue('panelBorderInput', _opts.border);
     setValue('panelBorderColor', _opts.borderColor);
-
-    // Transitional support for the original single-page controls. This is not
-    // required by the new markup, but keeps buildCanvas callers source-compatible.
-    setValue('panelDirection', _opts.direction);
-    setChecked('panelResize', _opts.resize);
-    setValue('panelGap', _opts.gap);
-    setValue('panelBorder', _opts.border);
-    var gapOut = el('panelGapOut');
-    var borderOut = el('panelBorderOut');
-    if (gapOut) gapOut.textContent = _opts.gap + 'px';
-    if (borderOut) borderOut.textContent = _opts.border + 'px';
   }
   function setValue(id, value) { var node = el(id); if (node) node.value = value; }
   function setChecked(id, checked) { var node = el(id); if (node) node.checked = !!checked; }
@@ -872,13 +861,6 @@
     bind('panelGapColor', 'input', function (event) { _opts.gapColor = event.currentTarget.value || DEFAULTS.gapColor; schedulePreview(); });
     bind('panelBorderInput', 'input', function (event) { _opts.border = clampInt(event.currentTarget.value, 0, 200); schedulePreview(); });
     bind('panelBorderColor', 'input', function (event) { _opts.borderColor = event.currentTarget.value || DEFAULTS.borderColor; schedulePreview(); });
-
-    // Compatibility listeners for callers/tests still hosted by the former
-    // single-page markup. They disappear naturally with that markup.
-    bind('panelDirection', 'input', function (event) { _opts.direction = event.currentTarget.value === 'horizontal' ? 'horizontal' : 'vertical'; schedulePreview(); });
-    bind('panelResize', 'change', function (event) { _opts.resize = event.currentTarget.checked; schedulePreview(); });
-    bind('panelGap', 'input', function (event) { _opts.gap = clampInt(event.currentTarget.value, 0, 200); syncControls(); schedulePreview(); });
-    bind('panelBorder', 'input', function (event) { _opts.border = clampInt(event.currentTarget.value, 0, 200); syncControls(); schedulePreview(); });
 
     dialog().addEventListener('close', cleanupSession);
   }

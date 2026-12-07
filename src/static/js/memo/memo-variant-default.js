@@ -60,7 +60,7 @@
   // In Capacitor mode, hide manual folder selection and browser-only saving hint
   if (typeof window !== 'undefined' && window.CAP_BOOT) {
     try {
-      document.querySelectorAll('#chooseDirBtn,[data-hide-when-server]').forEach(el => { el.hidden = true; });
+      document.querySelectorAll('[data-hide-when-server]').forEach(el => { el.hidden = true; });
     } catch (e) { /* noop */ }
   }
 
@@ -412,13 +412,6 @@
     feedWindowObserver.observe(sentinel);
   }
 
-  // Folder breadcrumb (‹ Home › Category). Hidden at the root.
-  function syncMobileCategory() {
-    if (window.MemoTheme && typeof window.MemoTheme.syncCategoryOptions === 'function') {
-      window.MemoTheme.syncCategoryOptions();
-    }
-  }
-
   function exitFolder() {
     const st = window.MemoCore.getState();
     const leaving = currentCategory || (els.categoryFilter && els.categoryFilter.value !== '__ALL__' ? els.categoryFilter.value : '');
@@ -427,7 +420,6 @@
     const clearCategory = () => {
       if (st.activeFilters && st.activeFilters.cats) st.activeFilters.cats.clear();
       if (els.categoryFilter) els.categoryFilter.value = '__ALL__';
-      syncMobileCategory();
     };
     if (revealContext && window.MemoMotion && window.MemoMotion.circularReveal) {
       const restoreY = revealContext.scrollY;
@@ -674,7 +666,6 @@
       const state = window.MemoCore.getState();
       if (state.activeFilters) state.activeFilters.cats = new Set([cat]);
       if (els.categoryFilter) els.categoryFilter.value = cat;
-      syncMobileCategory();
     };
     if (els.categoryFilter) {
       if (!Array.from(els.categoryFilter.options).some(o => o.value === cat)) {

@@ -24,10 +24,14 @@ def create_operations_blueprint(ctx):
             return jsonify({'needsFullSync': False, 'operations': []}), 400
 
         variant = ctx.resolve_variant(request)
-        since_op_id = int(request.args.get('sinceOpId', 0))
-        limit = request.args.get('limit', type=int)
-        snapshot_offset = request.args.get('snapshotOffset', 0, type=int)
-        snapshot_id = request.args.get('snapshotId', type=int)
+        try:
+            since_op_id = int(request.args.get('sinceOpId', 0))
+            limit = int(request.args['limit']) if request.args.get('limit') else None
+            snapshot_offset = max(0, int(request.args.get('snapshotOffset', 0)))
+            snapshot_id = int(request.args['snapshotId']) if request.args.get('snapshotId') else None
+        except ValueError:
+            return jsonify({'needsFullSync': False, 'operations': [],
+                            'message': 'sinceOpId, limit, snapshotOffset and snapshotId must be whole numbers'}), 400
         result, status = ctx.operations_service.handle_pull_operations(
             since_op_id, variant, limit=limit, snapshot_offset=snapshot_offset, snapshot_id=snapshot_id)
         return jsonify(result), status

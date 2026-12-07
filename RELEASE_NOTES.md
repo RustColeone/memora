@@ -22,8 +22,19 @@ How Memora is built, as diagrams you can tap through on a phone: https://rustcol
 
 ## In this version
 
-- Planner: a repeating event uses a single reminder that moves on to the next time after each alert.
-- Purchases saved without a date show the local day, not the next day in the evening.
-- Mods: drop a folder into the mods folder and turn it on in Settings → Mods (see `docs/MODS.md`).
-- About links to this source code (AGPL-3.0).
-- Settings → Server Sync shows where to get the free server you can host yourself.
+- Settings is a list of sections, each with its status, that open as their own pages (side by side on a
+  wide screen). Appearance, App lock and About are there too.
+- Agents on your server: their proposals show as a banner and a count on Discover, even without an AI key.
+  Settings → Agent access makes and revokes the tokens agents use.
+- The sync indicator is three quiet dots, and only moves when a sync takes a while.
+- Thumbnails load faster, on the phone and from the server.
+- Restoring a backup that holds only some pages or dates, or only some parts of a set, adds and updates
+  entries and never deletes the rest.
+- Connecting to a different server downloads what is already on it.
+- A note restored from the Recycle Bin comes back on your other devices too.
+- Server: backups now keep the Vault, AI contacts and chats, purchase sheets and Safe notes; a database left
+  by an older version gets any missing tables back at start; one backup format (`.memora`/zip) only; fixes
+  for uploads, sync passwords with accented letters, and the password-guess limit.
+- Desktop app: "this device" instead of "this phone"; a stored key that cannot be unlocked for a moment asks
+  you to try again instead of offering to start fresh; a server left by a crash is stopped at the next start.
+- Android: a share is never imported twice, and other apps cannot make Memora attach its own files.

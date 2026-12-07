@@ -20,10 +20,8 @@
   }
 
   function init() {
-    const settingsBtn = document.getElementById('settingsBtn');
     const mobileSettingsBtn = document.getElementById('mobileSettingsBtn');
     const settingsDlg = document.getElementById('settingsDlg');
-    const closeSettings = document.getElementById('closeSettings');
     const serverSyncSection = document.getElementById('serverSyncSection');
     const localFolderSection = document.getElementById('localFolderSection');
     
@@ -48,12 +46,6 @@
     const exportDataBtn = document.getElementById('exportDataBtn');
     const importDataInput = document.getElementById('importDataInput');
     const importExportStatus = document.getElementById('importExportStatus');
-
-    // DB backup elements (server mode)
-    const dbBackupSection = document.getElementById('dbBackupSection');
-    const exportDbBtn = document.getElementById('exportDbBtn');
-    const exportDbJsonBtn = document.getElementById('exportDbJsonBtn');
-    const importDbInput = document.getElementById('importDbInput');
 
     // AI settings elements
     const llmProviderSelect = document.getElementById('llmProviderSelect');
@@ -99,8 +91,6 @@
             }
             if (importLabel) importLabel.style.display = '';
             if (importNote) importNote.style.display = '';
-            // Show DB backup section
-            if (dbBackupSection) dbBackupSection.style.display = 'block';
         } else if (MODE === 'capacitor') {
             // Capacitor: Enable Export to Zip (save to device)
             if (exportBtn) {
@@ -162,27 +152,17 @@
         folderStatus.style.color = settings.fsEnabled ? 'var(--accent2)' : 'var(--muted)';
       }
       
-      // Disable server sync section if in server mode
-      if (isServerMode && serverSyncSection) {
-        serverSyncSection.style.opacity = '0.5';
-        serverSyncSection.style.pointerEvents = 'none';
-        const disabledNote = document.createElement('p');
-        disabledNote.className = 'muted';
-        disabledNote.style.fontSize = '11px';
-        disabledNote.style.marginTop = '8px';
-        disabledNote.textContent = '(Server sync configuration is disabled when running on the server)';
-        if (!serverSyncSection.querySelector('.muted:last-child')) {
-          serverSyncSection.appendChild(disabledNote);
-        }
-      }
+      // A page served by the server itself has no sync server to set up:
+      // leave the Server Sync page (and its Settings row) out.
+      if (isServerMode && serverSyncSection) serverSyncSection.style.display = 'none';
       
-      // Hide local folder section if in server or capacitor mode
+      // Local folder storage is a desktop-browser feature (File System Access
+      // API): leave it out on server pages, in the Android and Windows apps,
+      // and in browsers without the API.
       if (localFolderSection) {
-        if (isServerMode || isCapacitorMode) {
-          localFolderSection.style.display = 'none';
-        } else {
-          localFolderSection.style.display = 'block';
-        }
+        const nativeApp = isCapacitorMode || !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) || !!window.MemoDesktop;
+        const folderApi = typeof window.showDirectoryPicker === 'function';
+        localFolderSection.style.display = (isServerMode || nativeApp || !folderApi) ? 'none' : 'block';
       }
       
       settingsDlg.showModal();
@@ -508,60 +488,8 @@
       }
     }
 
-    // DB backup handlers (server mode)
-    async function handleExportDb() {
-        showStatus(importExportStatus, 'Downloading database file...', 'info');
-        try {
-            await window.MemoBackupUI.download('/api/db/export?format=db', 'memosystem.db');
-            showStatus(importExportStatus, '✓ DB download started.', 'success');
-        } catch (error) { showStatus(importExportStatus, `✗ Export failed: ${error.message}`, 'error'); }
-    }
-
-    async function handleExportDbJson() {
-        showStatus(importExportStatus, 'Downloading JSON backup...', 'info');
-        try {
-            await window.MemoBackupUI.download('/api/db/export?format=json', 'memosystem_backup.json');
-            showStatus(importExportStatus, '✓ JSON backup download started.', 'success');
-        } catch (error) { showStatus(importExportStatus, `✗ Export failed: ${error.message}`, 'error'); }
-    }
-
-    async function handleImportDb(event) {
-        const file = event.target.files[0];
-        if (!file) return;
-        event.target.value = '';
-
-        const isDb = file.name.endsWith('.db');
-        const format = isDb ? 'db' : 'json';
-        const importMsg =
-            `Import "${file.name}" as ${format.toUpperCase()} backup?\n\n` +
-            (isDb ? `Replace the whole database with this backup.\n` : `Mode: merge (existing data is kept, new data is added).\n`) +
-            `The page will reload after import.`;
-        const confirmed = window.MemoShell ? await window.MemoShell.confirm(importMsg, { okLabel: 'Import' }) : confirm(importMsg);
-        if (!confirmed) return;
-
-        showStatus(importExportStatus, 'Uploading backup...', 'info');
-        try {
-            const formData = new FormData();
-            formData.append('file', file);
-            formData.append('format', format);
-            formData.append('mode', isDb ? 'replace' : 'merge');
-            const resp = await fetch(getApiBase() + '/api/db/import', { method: 'POST', body: formData });
-            const result = await resp.json();
-            if (result.success) {
-                showStatus(importExportStatus, `✓ Import complete. Reloading...`, 'success');
-                setTimeout(() => location.reload(), 1500);
-            } else {
-                showStatus(importExportStatus, `✗ Import failed: ${result.error || 'Unknown error'}`, 'error');
-            }
-        } catch (err) {
-            showStatus(importExportStatus, `✗ Import error: ${err.message}`, 'error');
-        }
-    }
-
     // Event listeners
-    if (settingsBtn) settingsBtn.addEventListener('click', openSettings);
     if (mobileSettingsBtn) mobileSettingsBtn.addEventListener('click', openSettings);
-    if (closeSettings) closeSettings.addEventListener('click', closeSettingsDialog);
     
     if (saveServerUrl) saveServerUrl.addEventListener('click', handleSaveServerUrl);
     if (clearServerUrl) clearServerUrl.addEventListener('click', handleClearServerUrl);
@@ -573,10 +501,6 @@
     
     // Data Backup (export/import) is wired by the shared memo-backup-ui.js so
     // the panel is identical on memo/finance/planner.
-
-    if (exportDbBtn) exportDbBtn.addEventListener('click', handleExportDb);
-    if (exportDbJsonBtn) exportDbJsonBtn.addEventListener('click', handleExportDbJson);
-    if (importDbInput) importDbInput.addEventListener('change', handleImportDb);
 
     if (llmProviderSelect) llmProviderSelect.addEventListener('change', () => updateKeyRows(llmProviderSelect.value));
     if (ocrEnabledToggle) ocrEnabledToggle.addEventListener('change', () => updateOcrCapabilityBanner(llmProviderSelect ? llmProviderSelect.value : 'gemini').catch(() => {}));
@@ -592,26 +516,6 @@
         }
       });
     }
-
-    // Progressive disclosure: make each settings section foldable (only the
-    // first — Server Sync — is open by default) so the modal isn't a wall.
-    setupCollapsibleSections();
-  }
-
-  function setupCollapsibleSections() {
-    const dlg = document.getElementById('settingsDlg');
-    if (!dlg) return;
-    dlg.querySelectorAll('.settings-section').forEach((sec, idx) => {
-      const h3 = sec.querySelector('h3');
-      if (!h3 || h3.dataset.collapsible) return;
-      h3.dataset.collapsible = '1';
-      const chev = document.createElement('span');
-      chev.className = 'sec-chev';
-      chev.textContent = '▾';
-      h3.prepend(chev);
-      h3.style.cursor = 'pointer';
-      h3.addEventListener('click', () => sec.classList.toggle('collapsed'));
-      if (idx > 0) sec.classList.add('collapsed'); // keep the first section open
-    });
+    // Sections fold on their heading: memo-shell.js wires that for every page.
   }
 })();

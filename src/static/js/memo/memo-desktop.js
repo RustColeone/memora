@@ -36,9 +36,12 @@
     return new Response(empty ? null : out.body, { status: out.status, statusText: out.statusText, headers: out.headers });
   };
 
-  global.MemoDesktopApp = {
-    available: true,
-    server: D.server,
-    info: D.info
-  };
+  // A clicked reminder notification opens the Planner. The flag main.cjs set
+  // is taken here too, so memo-planner-reminders.js does not switch again.
+  if (D.on) D.on('reminder-open', function () {
+    var taken = D.reminders && D.reminders.consumeOpen ? D.reminders.consumeOpen() : null;
+    Promise.resolve(taken).catch(function () {}).then(function () {
+      if (global.MemoSpaShell) return global.MemoSpaShell.switchTo('planner');
+    }).catch(function () {});
+  });
 })(window);

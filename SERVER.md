@@ -38,6 +38,17 @@ MEMO_SYNC_PASSWORD=choose-a-long-password python backend/memora_server.py --base
 
 Run it as a service (systemd, a NAS task, `nssm` on Windows) to keep it up.
 
+## Backups and upkeep
+
+The app's Data Backup settings (or `GET /api/db/export?format=zip` with the sync password) give the one
+backup: every entry, Vault item, AI contact and chat, saved search and uploaded file, in the same format the
+app makes and restores. It leaves out the server's setup (sync password, AI keys). Restore it from the same
+settings (`POST /api/db/import`); a database file is refused.
+
+To keep the sync log small, run `python backend/compact_snapshots.py --server http://localhost:5050` now and
+then (a nightly task is fine). It compacts every collection and sends the sync password from `--password`
+or `MEMO_SYNC_PASSWORD`.
+
 ## Mods
 
 Mods for the pages this server shows go in `<base-dir>/mods` (with Docker: `/data/mods` in the volume). Each browser

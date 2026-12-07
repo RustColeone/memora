@@ -73,7 +73,7 @@ async function settings() {
   }
   await expect(page.locator('#settingsDlg')).toBeVisible();
   const section=page.locator('.settings-section').filter({has:page.locator('#exportDataBtn')});
-  if(await section.evaluate(el=>el.classList.contains('collapsed')))await touch('.settings-section:has(#exportDataBtn) h3');
+  if(await section.evaluate(el=>el.classList.contains('collapsed')))await touch('#settingsDlg [data-settings-row="backup"]');
 }
 async function nodes() {
   for(let attempt=0;attempt<5;attempt++) {
@@ -231,7 +231,7 @@ async function tools() {
     await check('Settings connects to a password-protected server without hiding local records',async()=>{
       await settings();
       const section=page.locator('#serverSyncSection');
-      if(await section.evaluate(el=>el.classList.contains('collapsed')))await touch('#serverSyncSection h3');
+      if(await section.evaluate(el=>el.classList.contains('collapsed')))await touch('#settingsDlg [data-settings-row="sync"]');
       await page.fill('#syncPasswordInput','emulator-qa-password');await touch('#saveSyncPassword');
       await page.fill('#serverUrlInput','http://10.0.2.2:5073');
       page.once('dialog',dialog=>dialog.accept());await touch('#saveServerUrl');
@@ -254,7 +254,7 @@ async function tools() {
       await navigate('finance');await expect(page.locator('#feed')).toContainText('QA coffee and groceries');
       await navigate('planner');await expect(page.locator('#todoList')).toContainText('QA pack the camera');
       await navigate('default');await expect(page.locator('#feed')).toContainText('QA travel note');
-      await settings();const section=page.locator('#serverSyncSection');if(await section.evaluate(el=>el.classList.contains('collapsed')))await touch('#serverSyncSection h3');
+      await settings();const section=page.locator('#serverSyncSection');if(await section.evaluate(el=>el.classList.contains('collapsed')))await touch('#settingsDlg [data-settings-row="sync"]');
       await touch('#clearServerUrl');adb('shell','input','keyevent','KEYCODE_BACK');
       expect(await counts()).toEqual(report.syncedCounts);await shot('offline-after-sync');
     });

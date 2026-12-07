@@ -97,6 +97,36 @@ class BackendDatabaseIntegrityTests(unittest.TestCase):
                     reopened.close()
                 writer.close()
 
+    def test_tables_from_skipped_migrations_come_back_when_another_branch_stamped_a_higher_version(self):
+        # An older branch took the database to schema_version 11 before v7/v8
+        # existed here, so vault_entries / ai_contacts / ai_messages were never
+        # made and agent proposals failed with "no such table: ai_contacts".
+        with tempfile.TemporaryDirectory(prefix="memo_db_selfheal_") as base:
+            db_path = os.path.join(base, "memosystem.db")
+            db = Database(db_path)
+            db.close()
+            con = sqlite3.connect(db_path)
+            for table in ("vault_entries", "ai_contacts", "ai_messages", "operation_receipts"):
+                con.execute(f"DROP TABLE {table}")
+            con.execute("INSERT INTO operations (variant, op_id, client_op_id, type, entry_id, payload, timestamp) "
+                        "VALUES ('default', 1, 'c-1', 'create', 'e1', '{}', 0)")
+            con.execute("INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (11, 0)")
+            con.commit()
+            con.close()
+
+            reopened = Database(db_path)
+            try:
+                tables = {row[0] for row in reopened.fetchall("SELECT name FROM sqlite_master WHERE type='table'")}
+                for table in ("vault_entries", "ai_contacts", "ai_messages", "operation_receipts"):
+                    self.assertIn(table, tables)
+                # v6's backfill ran with its table, so the old op keeps its receipt.
+                receipt = reopened.fetchone("SELECT op_id FROM operation_receipts WHERE client_op_id = 'c-1'")
+                self.assertIsNotNone(receipt)
+                self.assertEqual(reopened.schema_version(), 11)  # the counter is left alone
+                reopened.execute("INSERT INTO ai_contacts (id, kind, data) VALUES ('c1', 'contact', '{}')")
+            finally:
+                reopened.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

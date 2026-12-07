@@ -266,15 +266,6 @@ test('folder enter snapshots are inert and ID-free, then system Back tears down 
   await bootMemo(page, [
     { id: 'work-1', description: 'Inside Work', category: 'Work', tags: [], images: [], ts: 3000 },
   ], ['Work']);
-  // The compact mobile category select is optional in the current shell, but
-  // older/native chrome still provides it. Mount that supported counterpart so
-  // direct circular navigation proves both controls remain synchronized.
-  await page.evaluate(() => {
-    const mobile = document.createElement('select');
-    mobile.id = 'mobileCategoryFilter';
-    document.body.appendChild(mobile);
-    window.MemoTheme.syncCategoryOptions();
-  });
   await page.waitForSelector('#feed .folder-card[data-folder="Work"]');
 
   const entering = await page.evaluate(() => {
@@ -282,7 +273,6 @@ test('folder enter snapshots are inert and ID-free, then system Back tears down 
     const layers = [...document.querySelectorAll('.nav-reveal')];
     return {
       category: document.getElementById('categoryFilter').value,
-      mobileCategory: document.getElementById('mobileCategoryFilter')?.value,
       breadcrumbHidden: document.getElementById('breadcrumb').hidden,
       entryMounted: !!document.querySelector('#feed .card[data-id="work-1"]'),
       feedVisibility: document.getElementById('feed').style.visibility,
@@ -294,7 +284,6 @@ test('folder enter snapshots are inert and ID-free, then system Back tears down 
   });
   expect(entering).toEqual({
     category: 'Work',
-    mobileCategory: 'Work',
     breadcrumbHidden: false,
     entryMounted: true,
     feedVisibility: 'hidden',
@@ -315,7 +304,6 @@ test('folder enter snapshots are inert and ID-free, then system Back tears down 
     return {
       handled,
       category: document.getElementById('categoryFilter').value,
-      mobileCategory: document.getElementById('mobileCategoryFilter')?.value,
       breadcrumbHidden: document.getElementById('breadcrumb').hidden,
       folderMounted: !!document.querySelector('#feed .folder-card[data-folder="Work"]'),
       feedVisibility: document.getElementById('feed').style.visibility,
@@ -327,7 +315,6 @@ test('folder enter snapshots are inert and ID-free, then system Back tears down 
   expect(exiting).toEqual({
     handled: true,
     category: '__ALL__',
-    mobileCategory: '__ALL__',
     breadcrumbHidden: true,
     folderMounted: true,
     feedVisibility: '',

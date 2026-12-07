@@ -161,23 +161,6 @@ function renderFilterDraftControls() {
   setFilterTagMode(filterDraft.tagMatch);
   renderFilterTagPanels();
 }
-function updateDraftSetFromCheckbox(event, container, dataKey, setKey) {
-  if (!filterDraft || !els.filtersDlg.open) return;
-  const input = event.target && event.target.closest && event.target.closest(`input[data-${dataKey}]`);
-  if (!input || !container.contains(input)) return;
-  // The builders attach direct listeners to each input. Stop in capture phase so
-  // those applied-state listeners never observe a draft-only interaction.
-  event.stopImmediatePropagation();
-  const value = input.dataset[dataKey];
-  if (input.checked) filterDraft[setKey].add(value);
-  else filterDraft[setKey].delete(value);
-}
-// The per-folder checkbox list was replaced by the Choose-folder picker; guard
-// in case the element is absent.
-if (els.filterCats) els.filterCats.addEventListener('change', event => {
-  updateDraftSetFromCheckbox(event, els.filterCats, 'cat', 'cats');
-}, true);
-
 // ── Filter tabs (By Type / By Date) ──────────────────────────────────────────
 function switchFilterTab(name) {
   var dlg = els.filtersDlg; if (!dlg) return;
@@ -248,14 +231,6 @@ els.filterTagSearch.addEventListener('input', () => {
     var chk = document.getElementById('filterFavorites');
     if (chk) chk.addEventListener('change', () => { if (filterDraft) filterDraft.favorite = chk.checked; });
 })();
-// Quick-date pills were retired with the By Date tab; guard if absent.
-if (els.quickThisMonth) els.quickThisMonth.addEventListener('click', () => {
-    const d = new Date(); const y = d.getFullYear(); const m = d.getMonth();
-    els.dateFrom.value = `${y}-${String(m + 1).padStart(2, '0')}-01`;
-    const last = new Date(y, m + 1, 0).getDate();
-    els.dateTo.value = `${y}-${String(m + 1).padStart(2, '0')}-${String(last).padStart(2, '0')}`;
-});
-if (els.quickClearDates) els.quickClearDates.addEventListener('click', () => { els.dateFrom.value = ''; els.dateTo.value = ''; });
 els.filtersReset.addEventListener('click', () => {
     if (!filterDraft) return;
     filterDraft = { dateFrom: null, dateTo: null, cats: new Set(), tags: new Set(), tagMatch: 'any', favorite: false };

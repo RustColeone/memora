@@ -69,12 +69,14 @@ async function importBuffer(page, buffer, name) {
     mimeType: 'application/zip',
     buffer,
   });
-  await page.locator('#memoConfirmDlg .memo-confirm-secondary').click();
+  // The selected parts are inspected (to tell whether the set is complete)
+  // before the restore question, so an unsafe archive fails without it.
   await page.waitForFunction(() => /Import (?:failed|complete)/.test(
     document.getElementById('importExportStatus')?.textContent || ''
   ));
   return page.evaluate(() => ({
     ...window.__zipPreflightProbe,
+    asked: !!document.querySelector('#memoConfirmDlg[open]'),
     status: document.getElementById('importExportStatus').textContent,
   }));
 }
@@ -89,6 +91,7 @@ test('rejects a traversal ZIP member before extraction or mutation', async ({ pa
   expect(result.loads).toBe(0);
   expect(result.writes).toEqual([]);
   expect(result.imports).toBe(0);
+  expect(result.asked).toBe(false);
 });
 
 test('rejects an oversized declared member before JSZip expands it', async ({ page }) => {
@@ -102,6 +105,7 @@ test('rejects an oversized declared member before JSZip expands it', async ({ pa
   expect(result.loads).toBe(0);
   expect(result.writes).toEqual([]);
   expect(result.imports).toBe(0);
+  expect(result.asked).toBe(false);
 });
 
 test('rejects a high-ratio ZIP bomb before extraction or mutation', async ({ page }) => {
@@ -114,4 +118,5 @@ test('rejects a high-ratio ZIP bomb before extraction or mutation', async ({ pag
   expect(result.loads).toBe(0);
   expect(result.writes).toEqual([]);
   expect(result.imports).toBe(0);
+  expect(result.asked).toBe(false);
 });

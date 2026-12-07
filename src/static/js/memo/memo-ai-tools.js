@@ -151,7 +151,7 @@
       out.push({ name: 'propose_event', description: 'Propose a calendar event (Plans). ' + CARD_NOTE,
         parameters: O({ title: S('event'), date: S('YYYY-MM-DD'), start: S('HH:MM, 24-hour; omit for all day'), end: S('HH:MM'), notes: S('details'),
           reminder: E(Object.keys(REMIND).concat(['at_start']), 'phone alert: none, at_start, or minutes before') }, ['title', 'date']) });
-      out.push({ name: 'propose_reminder', description: 'Propose a reminder: a Plans item that alerts the phone at that exact time. ' + CARD_NOTE,
+      out.push({ name: 'propose_reminder', description: 'Propose a reminder: a Plans item that alerts this device at that exact time. ' + CARD_NOTE,
         parameters: O({ what: S('what to be reminded of'), date: S('YYYY-MM-DD'), time: S('HH:MM, 24-hour') }, ['what', 'date', 'time']) });
     }
     var changeable = PAGES.filter(function (k) { return p.change[k]; });

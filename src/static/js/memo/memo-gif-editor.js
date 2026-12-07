@@ -147,11 +147,6 @@
     ctx.putImageData(new ImageData(rgba, width, height), 0, 0);
     drawCropOverlay(ctx, rgba);
   }
-  function drawFrame(index) {
-    if (!frames.length) return;
-    index = ((index % frames.length) + frames.length) % frames.length;
-    drawRgba(frames[index].rgba);
-  }
   function drawCropOverlay(ctx, rgba) {
     // A live drag must win over the saved crop, otherwise drawing a replacement
     // crop appears stuck on the previous frame until pointer-up.

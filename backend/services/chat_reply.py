@@ -1,6 +1,3 @@
-import uuid
-from datetime import datetime
-
 try:
     from openai import OpenAI  # type: ignore
     _openai_available = True
@@ -14,38 +11,6 @@ try:
 except Exception:
     genai = None  # type: ignore
     _gemini_available = False
-
-
-def _sanitize_visible_ids(raw_visible_ids):
-    if not isinstance(raw_visible_ids, list):
-        return []
-    return [str(item) for item in raw_visible_ids if isinstance(item, (str, int))]
-
-
-def _build_entries_summary(all_entries, visible_ids, variant):
-    visible_id_set = set(visible_ids)
-    subset = [entry for entry in all_entries if str(entry.get('id')) in visible_id_set]
-    subset = subset[: min(len(subset), 60)]
-
-    lines = []
-    for entry in subset:
-        desc = (entry.get('description') or '').replace('\n', ' ')[:160]
-        tags = ','.join(entry.get('tags') or [])
-        category = entry.get('category') or 'Uncategorized'
-
-        if variant == 'finance':
-            lines.append(
-                f"ID={entry.get('id')} | date={entry.get('purchaseDate') or ''} | category={category} | "
-                f"price={entry.get('price')} tax={entry.get('tax')} adj={entry.get('adjustment')} total={entry.get('total')} | "
-                f"tags={tags} | desc='{desc}'"
-            )
-        else:
-            lines.append(
-                f"ID={entry.get('id')} | date={entry.get('createdAt')} | ts={entry.get('ts')} | "
-                f"category={category} | tags={tags} | desc='{desc}'"
-            )
-
-    return '\n'.join(lines)
 
 
 def generate_llm_reply(history_messages, latest_user_text: str, provider: str, model: str, system_prompt: str, openai_api_key: str, gemini_api_key: str, deepseek_api_key: str = None, max_output_tokens: int = None,
@@ -156,85 +121,3 @@ def generate_llm_reply(history_messages, latest_user_text: str, provider: str, m
         return f"(Unsupported LLM_PROVIDER '{provider}')"
     except Exception as exc:
         return f"(LLM error: {exc.__class__.__name__}: {exc})"
-
-
-def handle_chat_send(payload, variant, get_chat_for_variant, save_chat_for_variant, get_memos_for_variant, provider, model, system_prompt, openai_key, gemini_key, deepseek_key, max_messages, provider_keys=None):
-    user_text = (payload.get('message') or '').strip()
-    visible_ids = _sanitize_visible_ids(payload.get('visibleIds') or [])
-    # contextEntries: full entry objects sent by the frontend context picker
-    context_entries = payload.get('contextEntries') or []
-    if not isinstance(context_entries, list):
-        context_entries = []
-
-    if not user_text:
-        return {'message': 'Empty message'}, 400
-
-    history = get_chat_for_variant(variant)
-    now = datetime.utcnow().isoformat() + 'Z'
-    user_msg = {'id': str(uuid.uuid4()), 'role': 'user', 'content': user_text, 'ts': now}
-    history.append(user_msg)
-
-    context_messages = history[-max_messages:]
-
-    # Build entries context: prefer explicit contextEntries, fall back to visibleIds
-    entries_summary = ''
-    if context_entries:
-        try:
-            # context_entries are full objects sent from the frontend
-            lines = []
-            for entry in context_entries[:60]:
-                desc = (entry.get('description') or '').replace('\n', ' ')[:160]
-                tags = ','.join(entry.get('tags') or [])
-                category = entry.get('category') or 'Uncategorized'
-                if variant == 'finance':
-                    lines.append(
-                        f"ID={entry.get('id')} | date={entry.get('purchaseDate') or ''} | "
-                        f"category={category} | price={entry.get('price')} "
-                        f"tax={entry.get('tax')} adj={entry.get('adjustment')} "
-                        f"total={entry.get('total')} | tags={tags} | desc='{desc}'"
-                    )
-                else:
-                    lines.append(
-                        f"ID={entry.get('id')} | date={entry.get('createdAt')} | "
-                        f"ts={entry.get('ts')} | category={category} | "
-                        f"tags={tags} | desc='{desc}'"
-                    )
-            entries_summary = '\n'.join(lines)
-        except Exception as exc:
-            entries_summary = f'(Could not build context entries summary: {exc})'
-    elif visible_ids:
-        try:
-            all_entries = get_memos_for_variant(variant)
-            entries_summary = _build_entries_summary(all_entries, visible_ids, variant)
-        except Exception as exc:
-            entries_summary = f'(Could not build entries summary: {exc})'
-
-    if entries_summary:
-        count = len(entries_summary.splitlines())
-        synthetic_context = {
-            'role': 'system',
-            'content': f"User-selected context entries (count={count}):\n{entries_summary}",
-        }
-        context_messages = [synthetic_context] + context_messages
-
-    assistant_reply = generate_llm_reply(
-        context_messages,
-        user_text,
-        provider=provider,
-        model=model,
-        system_prompt=system_prompt,
-        openai_api_key=openai_key,
-        gemini_api_key=gemini_key,
-        deepseek_api_key=deepseek_key,
-        **(provider_keys or {}),
-    )
-
-    bot_msg = {
-        'id': str(uuid.uuid4()),
-        'role': 'assistant',
-        'content': assistant_reply,
-        'ts': datetime.utcnow().isoformat() + 'Z',
-    }
-    history.append(bot_msg)
-    save_chat_for_variant(history, variant)
-    return {'messages': [user_msg, bot_msg]}, 200

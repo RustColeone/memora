@@ -17,11 +17,10 @@ servers:
 
 tags:
   - name: Config
-  - name: Chat
+  - name: AI
   - name: Memos
   - name: Operations
   - name: Upload
-  - name: Export
   - name: Backup
   - name: Frontend
 
@@ -43,116 +42,64 @@ paths:
                     type: boolean
                 required: [server]
 
-  /api/chat:
-    get:
-      tags: [Chat]
-      summary: Get chat history
-      operationId: getChatHistory
-      parameters:
-        - $ref: '#/components/parameters/VariantQuery'
-        - $ref: '#/components/parameters/VariantHeader'
+  /api/chat/agent:
+    post:
+      tags: [AI]
+      summary: Moved to the Agent API
+      description: Kept for older app versions and scripts; always answers 410 with a pointer to POST /api/agent/v1/chat.
+      operationId: chatAgentMoved
       responses:
-        '200':
-          description: Chat history
+        '410':
+          description: Moved
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/ChatMessage'
+                $ref: '#/components/schemas/ErrorMessage'
 
+  /api/ai/step:
     post:
-      tags: [Chat]
-      summary: Send chat message
-      operationId: sendChatMessage
-      parameters:
-        - $ref: '#/components/parameters/VariantQuery'
-        - $ref: '#/components/parameters/VariantHeader'
+      tags: [AI]
+      summary: One step of an AI contact that uses this server's AI
+      operationId: aiStep
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ChatSendRequest'
-      responses:
-        '200':
-          description: User and assistant messages appended
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ChatSendResponse'
-        '400':
-          description: Invalid request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorMessage'
-
-    delete:
-      tags: [Chat]
-      summary: Clear chat history
-      operationId: clearChatHistory
-      parameters:
-        - $ref: '#/components/parameters/VariantQuery'
-        - $ref: '#/components/parameters/VariantHeader'
-      responses:
-        '200':
-          description: Cleared history
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/ChatMessage'
-        '400':
-          description: Backend disabled
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorMessage'
-
-  /api/chat/create-entry:
-    post:
-      tags: [Chat]
-      summary: Create memo entry from uploaded files and optional prompt
-      operationId: createEntryFromChatFiles
-      parameters:
-        - $ref: '#/components/parameters/VariantQuery'
-        - $ref: '#/components/parameters/VariantHeader'
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
               type: object
               properties:
-                files:
+                system:
+                  type: string
+                tools:
                   type: array
                   items:
-                    type: string
-                    format: binary
-                message:
-                  type: string
-                  description: Optional user context for AI analysis
-              required: [files]
+                    type: object
+                    additionalProperties: true
+                messages:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: true
       responses:
         '200':
-          description: Entry created and chat messages returned
+          description: The model's reply and tool calls (the tools run on the device)
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ChatCreateEntryResponse'
+                type: object
+                additionalProperties: true
         '400':
-          description: Missing files or backend disabled
+          description: Invalid request, no server AI, or backend disabled
           content:
             application/json:
               schema:
-                oneOf:
-                  - $ref: '#/components/schemas/ErrorMessage'
-                  - type: object
-                    properties:
-                      error:
-                        type: string
+                $ref: '#/components/schemas/ErrorMessage'
+        '502':
+          description: The provider failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorMessage'
 
   /api/memos:
     get:
@@ -194,7 +141,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/MemoEntry'
         '400':
-          description: Backend disabled
+          description: The body is not a JSON object, or backend disabled
           content:
             application/json:
               schema:
@@ -223,6 +170,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MemoEntry'
+        '400':
+          description: The body is not a JSON object, or backend disabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorMessage'
         '404':
           description: Memo not found
           content:
@@ -233,6 +186,10 @@ paths:
     delete:
       tags: [Memos]
       summary: Delete memo (soft delete by default)
+      description: |
+        A permanent delete also lets go of the entry's images and attachments: each
+        file is removed when no other entry, planner item, AI contact or chat message
+        still points at it.
       operationId: deleteMemo
       parameters:
         - $ref: '#/components/parameters/MemoId'
@@ -313,11 +270,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/PushOperationsResponse'
         '400':
-          description: Backend disabled
+          description: |
+            The body is not an object, `operations` is not a list, or an operation is
+            malformed (listed in `failures`); or backend disabled
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ErrorMessage'
+                $ref: '#/components/schemas/PushOperationsResponse'
+        '500':
+          description: An operation failed on the server (listed in `failures`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushOperationsResponse'
 
   /api/operations/pull:
     get:
@@ -333,6 +298,24 @@ paths:
           schema:
             type: integer
             default: 0
+        - name: limit
+          in: query
+          required: false
+          description: Page size (1..10000); without it everything comes in one response
+          schema:
+            type: integer
+        - name: snapshotOffset
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 0
+        - name: snapshotId
+          in: query
+          required: false
+          description: The snapshot a paged full sync started from
+          schema:
+            type: integer
       responses:
         '200':
           description: Operations delta or snapshot + operations
@@ -343,7 +326,7 @@ paths:
                   - $ref: '#/components/schemas/PullOperationsDeltaResponse'
                   - $ref: '#/components/schemas/PullOperationsSnapshotResponse'
         '400':
-          description: Backend disabled
+          description: A parameter is not a whole number, or backend disabled
           content:
             application/json:
               schema:
@@ -443,6 +426,10 @@ paths:
     get:
       tags: [Upload]
       summary: Download/serve uploaded file
+      description: |
+        Always sent with `X-Content-Type-Options: nosniff`. Raster images, PDFs, audio and
+        video are served inline; anything else (HTML, SVG, text, unknown) is sent with
+        `Content-Disposition: attachment` and `Content-Security-Policy: sandbox`.
       operationId: getUploadedFile
       parameters:
         - name: filename
@@ -450,6 +437,14 @@ paths:
           required: true
           schema:
             type: string
+        - name: w
+          in: query
+          required: false
+          description: |
+            A cached JPEG thumbnail of a raster image. Widths are 160, 200, 240 and 320;
+            any other width is served the next size up (320 at most).
+          schema:
+            type: integer
       responses:
         '200':
           description: Binary file response
@@ -459,55 +454,25 @@ paths:
                 type: string
                 format: binary
 
-  /api/export/detailed-pdf:
-    post:
-      tags: [Export]
-      summary: Export detailed PDF
-      operationId: exportDetailedPdf
-      parameters:
-        - $ref: '#/components/parameters/VariantQuery'
-        - $ref: '#/components/parameters/VariantHeader'
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                pageSize:
-                  type: string
-                  enum: [A4, LETTER, LEGAL]
-                  default: A4
-                entryIds:
-                  type: array
-                  items:
-                    type: string
-      responses:
-        '200':
-          description: PDF file
-          content:
-            application/pdf:
-              schema:
-                type: string
-                format: binary
-        '400':
-          description: Invalid request or no selected entries
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorMessage'
-        '500':
-          description: PDF dependencies missing or generation error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorMessage'
-
-  /api/backup:
+  /api/db/export:
     get:
       tags: [Backup]
-      summary: Download full backup (data + uploads)
-      operationId: downloadBackup
+      summary: Download the backup (records + uploads + checksums)
+      description: |
+        The one backup format, shared with the app: a ZIP with `memosystem.json`
+        (memos, finance, planner, docs {vault, contacts, messages}, chat,
+        savedSearches, plus the sync log and hashbook), every uploaded file under
+        `uploads/` (thumbnails excluded) and `manifest.json` (size + SHA-256 per
+        member). No sync settings or AI keys.
+      operationId: exportBackup
+      parameters:
+        - name: format
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [zip]
+            default: zip
       responses:
         '200':
           description: ZIP archive
@@ -517,11 +482,69 @@ paths:
                 type: string
                 format: binary
         '400':
-          description: Backend disabled
+          description: Any format other than zip
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ErrorMessage'
+                type: object
+                properties:
+                  error:
+                    type: string
+
+  /api/db/import:
+    post:
+      tags: [Backup]
+      summary: Restore a backup made by /api/db/export or the app
+      description: |
+        Takes only backup ZIPs (one `file` per part of a set). A database file is
+        refused with "This is a database file, not a backup. Restore a backup made
+        with Export backup."; any other file with "This is not a backup made with
+        Export backup." Nothing changes unless the whole set verifies.
+      operationId: importBackup
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: array
+                  items:
+                    type: string
+                    format: binary
+                mode:
+                  type: string
+                  enum: [merge, replace]
+                  default: merge
+              required: [file]
+      responses:
+        '200':
+          description: Restored
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  format:
+                    type: string
+                  mode:
+                    type: string
+                  imported:
+                    type: object
+                    additionalProperties:
+                      type: integer
+        '400':
+          description: Not a backup, a database file, or a malformed / unverifiable backup
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
 
   /:
     get:
@@ -605,60 +628,6 @@ components:
         message:
           type: string
 
-    ChatMessage:
-      type: object
-      properties:
-        id:
-          type: string
-        role:
-          type: string
-          enum: [user, assistant, system]
-        content:
-          type: string
-        ts:
-          type: string
-          description: ISO-8601 timestamp
-        files:
-          type: array
-          items:
-            type: string
-        entryId:
-          type: string
-      additionalProperties: true
-
-    ChatSendRequest:
-      type: object
-      properties:
-        message:
-          type: string
-        visibleIds:
-          type: array
-          items:
-            oneOf:
-              - type: string
-              - type: integer
-      required: [message]
-
-    ChatSendResponse:
-      type: object
-      properties:
-        messages:
-          type: array
-          items:
-            $ref: '#/components/schemas/ChatMessage'
-      required: [messages]
-
-    ChatCreateEntryResponse:
-      type: object
-      properties:
-        entry:
-          $ref: '#/components/schemas/MemoEntry'
-        messages:
-          type: array
-          items:
-            $ref: '#/components/schemas/ChatMessage'
-      required: [entry, messages]
-
     MemoEntry:
       type: object
       properties:
@@ -704,8 +673,14 @@ components:
           nullable: true
         permanentDeleteAt:
           nullable: true
+        safe:
+          type: boolean
+          description: A Safe note (privacy level 2); only present when true
         purchaseDate:
           type: string
+        sheet:
+          type: string
+          description: Finance sheet label (default General)
         price:
           oneOf:
             - type: number

@@ -59,7 +59,6 @@
     Promise.resolve(p.getNightMode()).then(take).catch(function () {});
     try { p.addListener('nightModeChanged', take); } catch (_e) {}
   }
-  function readTheme() { return resolvedTheme(); }
   function applyTheme(theme) {
     var root = document.documentElement;
     if (theme === 'light') root.setAttribute('data-theme', 'light');
@@ -126,7 +125,7 @@
       '<div class="theme-swatches" data-kind="dark">' + swatches('dark') + '</div>' +
       '<div class="theme-sub"><span>' + t('Light look') + '</span><span data-look-now="light"></span></div>' +
       '<div class="theme-swatches" data-kind="light">' + swatches('light') + '</div>' +
-      '<p class="muted theme-hint">' + t('System uses your dark look while the phone is dark and your light look while it is light.') + '</p>' +
+      '<p class="muted theme-hint">' + t('System uses your dark look while the device is dark and your light look while it is light.') + '</p>' +
       '</div></div>';
     dlg.addEventListener('click', function (event) {
       var target = event.target && event.target.closest ? event.target : null;
@@ -402,6 +401,8 @@
     if (closeTransientPopup()) return true;
     // Reader owns its nested page menu and zoom state before its dialog closes.
     if (topOpenDialog()?.id === 'urDlg' && global.MemoReader && typeof global.MemoReader.handleBack === 'function' && global.MemoReader.handleBack()) return true;
+    // Settings: a page goes back to the list before the dialog closes.
+    if (topOpenDialog()?.id === 'settingsDlg' && global.MemoSettingsNav && global.MemoSettingsNav.handleBack()) return true;
     if (closeTopDialog()) return true;
     if (menuOpen()) { closeMenu(); return true; }
     if (brandMenuOpen()) { closeBrandMenu(); return true; }

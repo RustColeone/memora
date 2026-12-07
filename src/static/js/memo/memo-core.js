@@ -107,21 +107,15 @@ const els = {
   categoryFilter: $('#categoryFilter'),
   searchBox: $('#searchBox'),
   filtersBtn: $('#filtersBtn'),
-  chooseDirBtn: $('#chooseDirBtn'),
   fsStatus: $('#fsStatus'),
   detailContent: $('#detailContent'),
   deleteBtn: $('#deleteBtn'),
   editBtn: $('#editBtn'),
-  closeDetailBtn: $('#closeDetailBtn'),
   dragGrid: $('#dragGrid'),
   filtersDlg: $('#filtersDlg'),
   dateFrom: $('#dateFrom'),
   dateTo: $('#dateTo'),
-  quickThisMonth: $('#quickThisMonth'),
-  quickClearDates: $('#quickClearDates'),
-  filterCats: $('#filterCats'),
   filterTagSearch: $('#filterTagSearch'),
-  filterTags: $('#filterTags'),
   filtersReset: $('#filtersReset'),
   filtersCancel: $('#filtersCancel'),
   filtersApply: $('#filtersApply'),
@@ -132,26 +126,6 @@ const els = {
   tagMgrClose: $('#tagMgrClose'),
   // chat
   chatBtn: $('#chatBtn'),
-  chatDebugBtn: $('#chatDebugBtn'),
-  // chat context picker
-  chatCtxDateFrom: $('#chatCtxDateFrom'),
-  chatCtxDateTo: $('#chatCtxDateTo'),
-  chatCtxQuickThisMonth: $('#chatCtxQuickThisMonth'),
-  chatCtxClearDates: $('#chatCtxClearDates'),
-  chatCtxCats: $('#chatCtxCats'),
-  chatCtxTagSearch: $('#chatCtxTagSearch'),
-  chatCtxTags: $('#chatCtxTags'),
-  chatCtxReset: $('#chatCtxReset'),
-  chatCtxCancel: $('#chatCtxCancel'),
-  chatCtxApply: $('#chatCtxApply'),
-  lightbox: $('#lightbox'),
-  lbImg: $('#lbImg'),
-  lbPrev: $('#lbPrev'),
-  lbNext: $('#lbNext'),
-  lbClose: $('#lbClose'),
-  lbCounter: $('#lbCounter'),
-  lbStrip: $('#lbStrip'),
-  calendarDlg: $('#calendarDlg'),
   calendarBtn: $('#calendarBtn'),
   calPrev: $('#calPrev'),
   calNext: $('#calNext'),
@@ -159,7 +133,6 @@ const els = {
   calView: $('#calView'),
   calGrid: $('#calGrid'),
   calApply: $('#calApply'),
-  calCancel: $('#calCancel'),
   calUp: $('#calUp'),
   calPickDay: $('#calPickDay'),
   calLegend: $('#calLegend'),
@@ -167,7 +140,6 @@ const els = {
   calClearSel: $('#calClearSel'),
   // finance-only
   entryDate: $('#entryDate'),
-  price: $('#price'),
   tax: $('#tax'),
   adjustment: $('#adjustment'),
   total: $('#total'),
@@ -176,8 +148,7 @@ const els = {
   recycleBinBtn: $('#recycleBinBtn'),
   recycleBinDlg: $('#recycleBinDlg'),
   recycleBinFeed: $('#recycleBinFeed'),
-  emptyRecycleBin: $('#emptyRecycleBin'),
-  closeRecycleBin: $('#closeRecycleBin')
+  emptyRecycleBin: $('#emptyRecycleBin')
 };
 
 // No-op hook (memo-filter.js may override visually)
@@ -455,7 +426,6 @@ function fmtDate(ts) {
   if (window.MemoView && window.MemoView.formatDate) return window.MemoView.formatDate(ts);
   return new Date(ts).toLocaleString();
 }
-function slug(s) { return s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''); }
 function todayFolder(ts) {
   const d = new Date(ts);
   const y = d.getFullYear(); const m = String(d.getMonth() + 1).padStart(2, '0'); const dd = String(d.getDate()).padStart(2, '0');
@@ -494,29 +464,6 @@ function refreshCategoryControls() {
       option.value = c;
       option.textContent = c;
       els.categoryInput.appendChild(option);
-    });
-  }
-  if (els.filterCats) {
-    els.filterCats.innerHTML = '';
-    categories.forEach(c => {
-      const label = document.createElement('label');
-      label.className = 'check-row';
-      const input = document.createElement('input');
-      input.type = 'checkbox';
-      input.dataset.cat = c;
-      input.checked = activeFilters.cats.has(c);
-      const text = document.createElement('span');
-      text.className = 'cr-text';
-      text.textContent = c;
-      label.append(input, text);
-      els.filterCats.appendChild(label);
-    });
-    els.filterCats.querySelectorAll('input[type=checkbox]').forEach(cb => {
-      cb.addEventListener('change', (e) => {
-        const c = e.target.dataset.cat;
-        if (e.target.checked) activeFilters.cats.add(c); else activeFilters.cats.delete(c);
-        updateFilterIndicator();
-      });
     });
   }
 }
@@ -894,10 +841,6 @@ function activeReaderEntryFilter() {
     return id != null && !String(id).startsWith('loose:') ? String(id) : null;
   } catch (_e) { return null; }
 }
-if (els.closeDetailBtn) els.closeDetailBtn.addEventListener('click', () => {
-  if (window.MemoVariant && typeof window.MemoVariant.closeDetail === 'function') window.MemoVariant.closeDetail();
-  else els.detailDlg.close();
-});
 if (els.detailDlg) els.detailDlg.addEventListener('close', () => {
   // Covers the close button, Escape, privacy teardown, reader transitions and
   // every programmatic close. If a reader was opened as part of that same
@@ -1038,6 +981,7 @@ async function handoffSavedPreviews(ctx, stateDb) {
 // sync op. Awaited for text-only saves; fire-and-forget for saves with new files.
 async function persistLocalEntry(ctx) {
   const { entry, isNew, filesToWrite, extraToWrite, priorStoredPaths } = ctx;
+  const variant = ctx.variant || MEMO_VARIANT;
   const imageWrites = ctx.imageWrites || filesToWrite.map((file, index) => ({ file, index }));
   const imageStoredPaths = Array.isArray(ctx.imageStoredPaths) ? ctx.imageStoredPaths : [];
   const priorBlobPaths = Array.from(new Set([
@@ -1087,13 +1031,21 @@ async function persistLocalEntry(ctx) {
       // file itself was never uploaded. Fail instead — the catch below keeps the
       // entry flagged _importing so a re-save retries.
       throw new Error('Local blob store unavailable; refusing to save files as session-only blob: URLs.');
-      const keptBlobPaths = entryStoredBlobPaths(entry);
-      // Free blobs for files the user removed during this edit.
-      for (const sp of priorBlobPaths) { if (!keptBlobPaths.includes(sp)) { try { await stateDbSave.deleteBlob(sp); } catch (_e) {} } }
     }
     pruneEntryImageMeta(entry);
-    recomputeTags();
-    saveAll();
+    // The entry belongs to the variant it was saved in, even when the blob
+    // writes finished after a switch to another tab.
+    if (variant === MEMO_VARIANT) {
+      // A switch away and back reloaded db.entries from the store, which did
+      // not have this entry yet.
+      if (!db.entries.some(candidate => candidate && candidate.id === entry.id)) db.entries.push(entry);
+      recomputeTags();
+      saveAll();
+    } else if (stateDbSave) {
+      const list = (stateDbSave.loadEntries(variant) || []).filter(candidate => candidate.id !== entry.id);
+      list.push(entry);
+      stateDbSave.saveEntries(list, variant);
+    }
     const operationQueue = getOperationQueue();
     if (operationQueue && MODE !== 'server') {
       const opData = { description: entry.description, category: entry.category, tags: entry.tags, imageMeta: entry.imageMeta || {}, ts: entry.ts, createdAt: entry.createdAt, updatedAt: entry.updatedAt };
@@ -1105,10 +1057,19 @@ async function persistLocalEntry(ctx) {
         .map(a => ({ name: a.name, type: a.type, storedPath: a.storedPath || null, url: a.url }));
       const filesToUpload = entryStoredBlobPaths(entry);
       if (filesToUpload.length > 0) opData._filesToUpload = filesToUpload;
-      if (window.MEMO_VARIANT === 'finance') { opData.purchaseDate = entry.purchaseDate; opData.sheet = entry.sheet; opData.items = entry.items; opData.tax = entry.tax; opData.total = entry.total; }
+      if (variant === 'finance') { opData.purchaseDate = entry.purchaseDate; opData.sheet = entry.sheet; opData.items = entry.items; opData.tax = entry.tax; opData.total = entry.total; }
       // The op queue reads the payload from op.data (uploads + push both do);
       // passing it flat silently dropped the entry data and its files on sync.
-      await operationQueue.addOperation(isNew ? 'create' : 'update', entry.id, { data: opData }, { deferCheckpoint: !!ctx.propagateFailure });
+      await operationQueue.addOperation(isNew ? 'create' : 'update', entry.id, { data: opData }, { variant, deferCheckpoint: !!ctx.propagateFailure });
+    }
+    // Free the files the user removed during this edit, now that the saved
+    // entry and its journal no longer reference them. (An older unsynced op
+    // that still lists one skips it: see OperationQueue._entryStillUses.)
+    if (stateDbSave && priorBlobPaths.length) {
+      const kept = entryStoredBlobPaths(entry);
+      for (const path of priorBlobPaths) {
+        if (!kept.includes(path)) { try { await stateDbSave.deleteBlob(path); } catch (_e) {} }
+      }
     }
     // A local create is idempotently merged by OperationQueue into a fresh object.
     // Rebind before transferring URLs so the object still held by db.entries is
@@ -1254,12 +1215,6 @@ async function onSaveEntry() {
       const i = db.entries.findIndex(e => e.id === entry.id);
       if (i >= 0) db.entries[i] = saved;
     }
-    
-    // Mark as modified for sync
-    const syncManager = getSyncManager();
-    if (syncManager && typeof syncManager.markModified === 'function') {
-      syncManager.markModified(saved.id);
-    }
   } else {
     // ── LOCAL mode: assemble the entry for display, then persist durably ──
     const priorStoredPaths = Array.isArray(entry._storedPaths) ? entry._storedPaths.slice() : [];
@@ -1297,7 +1252,7 @@ async function onSaveEntry() {
 
     const ctx = {
       entry, isNew, filesToWrite, imageWrites, imageStoredPaths, extraToWrite,
-      priorStoredPaths, priorAttachmentPaths
+      priorStoredPaths, priorAttachmentPaths, variant: MEMO_VARIANT
     };
 
     if (filesToWrite.length || extraToWrite.length) {
@@ -1367,8 +1322,6 @@ async function createReviewedEntry(review) {
     entry.images = [savedUrl];
     const saved = await ServerAPI.create(entry);
     db.entries.push(saved);
-    const syncManager = getSyncManager();
-    if (syncManager && typeof syncManager.markModified === 'function') syncManager.markModified(saved.id);
     recomputeTags(); saveAll(); renderFeed(); updateBackupNudge();
     return saved;
   }
@@ -1394,7 +1347,8 @@ async function createReviewedEntry(review) {
       extraToWrite: [],
       priorStoredPaths: [],
       priorAttachmentPaths: [],
-      propagateFailure: true
+      propagateFailure: true,
+      variant: MEMO_VARIANT
     });
     // A failed final batch checkpoint may re-render completed review cards.
     // Point that surface at the entry's cache-owned URL; the original reviewer
@@ -1570,8 +1524,21 @@ async function restoreEntry(entryId) {
   
   if (MODE === 'server') {
     await ServerAPI.restore(entryId);
+  } else {
+    // Sync the restore: an update newer than the delete brings the entry back
+    // on the server and every device (last writer wins). Without it a restored
+    // entry stayed deleted everywhere else.
+    const oq = getOperationQueue();
+    if (oq) {
+      const opData = { description: entry.description, category: entry.category, tags: entry.tags, ts: entry.ts,
+        createdAt: entry.createdAt, updatedAt: entry.updatedAt, deletedAt: null, deletedBy: null, permanentDeleteAt: null };
+      if (entry.safe != null) opData.safe = entry.safe;
+      if (entry.favorite != null) opData.favorite = entry.favorite;
+      if (window.MEMO_VARIANT === 'finance') { opData.purchaseDate = entry.purchaseDate; opData.sheet = entry.sheet; opData.items = entry.items; opData.tax = entry.tax; opData.total = entry.total; }
+      try { await oq.addOperation('update', entryId, { data: opData }); } catch (_e) {}
+    }
   }
-  
+
   saveAll();
   renderFeed();
   renderRecycleBin();
@@ -1836,12 +1803,6 @@ if (els.recycleBinBtn) {
     if (els.recycleBinDlg) els.recycleBinDlg.showModal();
   });
 }
-if (els.closeRecycleBin) {
-  els.closeRecycleBin.addEventListener('click', () => {
-    releaseRecycleWindow();
-    if (els.recycleBinDlg) els.recycleBinDlg.close();
-  });
-}
 if (els.recycleBinDlg) els.recycleBinDlg.addEventListener('close', releaseRecycleWindow);
 if (els.emptyRecycleBin) {
   els.emptyRecycleBin.addEventListener('click', emptyRecycleBin);
@@ -1865,10 +1826,6 @@ function openDetail(id) {
     return window.MemoVariant.openDetail(id);
   }
 }
-
-// =======================
-// Lightweight Lightbox (stub)
-function openLightbox(id, idx) { /* plug in your existing lightbox code here */ }
 
 // =======================
 // Tag Manager (core)
@@ -1903,7 +1860,7 @@ async function doUndo() {
     if (e) { e.tags = tags; restored.push(e); }
   }
   if (MODE === 'server') await Promise.all(restored.map(en => ServerAPI.update(en.id, { tags: en.tags })));
-  recomputeTags(); saveAll(); refreshFilterTagsList(); buildTagManager(); renderFeed();
+  recomputeTags(); saveAll(); buildTagManager(); renderFeed();
   if (els.tagMgrUndo && tagUndoStack.length === 0) els.tagMgrUndo.disabled = true;
 }
 if (els.tagMgrUndo) els.tagMgrUndo.addEventListener('click', doUndo);
@@ -1949,7 +1906,7 @@ function buildTagManager() {
       if (MODE === 'server') {
         await Promise.all(changed.map(en => ServerAPI.update(en.id, { tags: en.tags })));
       }
-      recomputeTags(); saveAll(); refreshFilterTagsList(); buildTagManager(); renderFeed();
+      recomputeTags(); saveAll(); buildTagManager(); renderFeed();
     });
     row.querySelector('[data-act=delete]').addEventListener('click', async () => {
       const okRemove = window.MemoShell ? await window.MemoShell.confirm(`Remove tag “${t}” from all entries?`, { danger: true, okLabel: 'Remove' }) : true;
@@ -1958,39 +1915,9 @@ function buildTagManager() {
       if (MODE === 'server') {
         await Promise.all(changed.map(en => ServerAPI.update(en.id, { tags: en.tags })));
       }
-      recomputeTags(); saveAll(); refreshFilterTagsList(); buildTagManager(); renderFeed();
+      recomputeTags(); saveAll(); buildTagManager(); renderFeed();
     });
     els.tagMgrList.appendChild(row);
-  });
-}
-
-function refreshFilterTagsList() {
-  if (!els.filterTagSearch || !els.filterTags) return;
-  const q = els.filterTagSearch.value.toLowerCase().trim();
-  const list = (settings.tags || []).filter(t => t.toLowerCase().includes(q));
-  els.filterTags.innerHTML = '';
-  list.forEach(t => {
-    const label = document.createElement('label');
-    label.className = 'check-row';
-    const input = document.createElement('input');
-    input.type = 'checkbox';
-    input.dataset.tag = t;
-    input.checked = activeFilters.tags.has(t);
-    const text = document.createElement('span');
-    text.className = 'cr-text';
-    text.textContent = '#' + t;
-    const count = document.createElement('span');
-    count.className = 'badge';
-    count.textContent = String(settings.tagCounts[t] || 0);
-    label.append(input, text, count);
-    els.filterTags.appendChild(label);
-  });
-  els.filterTags.querySelectorAll('input[type=checkbox]').forEach(cb => {
-    cb.addEventListener('change', (e) => {
-      const t = e.target.dataset.tag;
-      if (e.target.checked) activeFilters.tags.add(t); else activeFilters.tags.delete(t);
-      updateFilterIndicator();
-    });
   });
 }
 
@@ -2048,7 +1975,7 @@ function updateBackupNudge() {
   el.innerHTML =
     `<span class="bn-ic"><span class="svg-icon svg-icon-save"></span></span>` +
     `<span class="bn-text">${window.Capacitor?.isNativePlatform?.()
-      ? 'Your notes are only on this phone. Export a backup or connect a server, so a lost phone or an uninstall does not take them with it.'
+      ? 'Your notes are only on this device. Export a backup or connect a server, so a lost device or an uninstall does not take them with it.'
       : 'Your data is only on this device — clearing browser data would erase it. Export a backup or connect a server.'}</span>` +
     `<button class="bn-export">Export backup</button>` +
     `<button class="bn-dismiss" title="Remind me in a week">Later</button>`;
@@ -2124,7 +2051,7 @@ async function coreInit() {
   // We already rendered from the local SQLite store (loadAll above) — that's the
   // single source of truth in EVERY case now. If a sync server is reachable we let
   // the op-queue run the initial sync: a cold/empty client pulls a server snapshot
-  // (needsFullSync → applySnapshot), a warm client pulls only ops since
+  // (needsFullSync → snapshot), a warm client pulls only ops since
   // lastServerOpId. No full `/api/memos` re-fetch, no re-download of images already
   // stored locally. The op-queue repaints (via applyServerState) when data lands.
   // Start the background sync whenever a remote server is configured — not only
@@ -2221,8 +2148,12 @@ async function switchVariant(v) {
     try { await flushPersistence(); } catch (_e) {}
     try { if (oq && oq.saveQueue) oq.saveQueue(); } catch (_e) {}
   }
+  // From here to loadAll() nothing awaits: the variant, the queue's entryStore
+  // (MemoCore's own, replacing a planner store) and the loaded entries change
+  // together, so a sync pass never sees one variant's name with another's data.
   MEMO_VARIANT = v;
   window.MEMO_VARIANT = v;
+  if (window.MemoContracts && window.MemoContracts.registerService) window.MemoContracts.registerService('entryStore', null);
   try { localStorage.setItem('memo_variant', v); } catch (_e) {}
   // Point the shared MemoVariant hook at the active variant module.
   if (window.MemoVariantRegistry && window.MemoVariantRegistry[v]) {

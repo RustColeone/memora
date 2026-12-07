@@ -485,7 +485,18 @@
   // ── app-private blob storage (uploads/<date>/<name>) ──────────
   // Capacitor app-private DATA (native) > OPFS (browser) > IndexedDB.
   // Mirrors the server's /uploads layout so export ZIP + sync stay symmetric.
+  // A blob path is relative and stays inside the store: no '..' or '.'
+  // segment, no leading slash, no backslash, no drive or URL scheme. Paths
+  // derived from server image URLs reach here, so a hostile URL must not be
+  // able to write outside the app's folder (native: CAP_DIR + '/' + path).
+  function safeBlobRel(relPath) {
+    var value = String(relPath == null ? '' : relPath);
+    if (!value || value.charAt(0) === '/' || value.indexOf('\\') >= 0 || value.indexOf('\u0000') >= 0
+        || /^[a-z][a-z0-9+.-]*:/i.test(value)) return false;
+    return value.split('/').every(function (segment) { return segment && segment !== '.' && segment !== '..'; });
+  }
   async function blobWrite(relPath, blob) {
+    if (!safeBlobRel(relPath)) throw new Error('Unsafe file path: ' + relPath);
     if (isCapacitorNative()) {
       var Filesystem = getCapFilesystem();
       if (Filesystem) {
@@ -504,6 +515,7 @@
     await idbBlob('put', relPath, blob);
   }
   async function blobRead(relPath) {
+    if (!safeBlobRel(relPath)) return null;
     if (isCapacitorNative()) {
       var Filesystem = getCapFilesystem();
       if (Filesystem) {
@@ -526,6 +538,7 @@
     try { return (await idbBlob('get', relPath)) || null; } catch (_e) { return null; }
   }
   async function blobDelete(relPath) {
+    if (!safeBlobRel(relPath)) return;
     if (isCapacitorNative()) {
       var Filesystem = getCapFilesystem();
       if (Filesystem) { try { await Filesystem.deleteFile({ path: CAP_DIR + '/' + relPath, directory: 'DATA' }); } catch (_e) {} return; }
@@ -808,7 +821,7 @@
   // order, and is retried on the next flush.
   async function flushNative() {
     var store = global.MemoNativeStore, conn = store && store.main();
-    if (!conn) throw new Error('The phone database is not open.');
+    if (!conn) throw new Error('The database on this device is not open.');
     var batch = [], full = fullCopyPending;
     if (full) journal = [];
     else batch = journal.splice(0);
@@ -816,6 +829,12 @@
       if (full) {
         await ensureNativeColumns(conn);
         await conn.applyChunks(fullCopyChunks());
+        // Writes made while the copy ran, then the same row-count check as
+        // the other full-copy paths. A copy that fails it stays pending and
+        // is redone on the next flush.
+        batch = journal.splice(0);
+        await conn.apply(batch);
+        await verifyCopy(conn);
         fullCopyPending = false;
       } else await conn.apply(batch);
     } catch (error) {
@@ -1106,21 +1125,23 @@
   }
   // The statements that make another database hold exactly the working
   // copy, produced a page of rows at a time: nextChunk() returns the next
-  // array of statements, then `tail`, then null. Rows are written with
-  // INSERT OR REPLACE, so a row edited between pages cannot fail the copy; a
-  // copy that missed one fails verifyCopy instead and is redone later.
+  // array of statements, then `tail`, then null. Pages follow rowid (keyset:
+  // rowid > last copied), so a row edited between pages is never skipped (an
+  // INSERT OR REPLACE gives it a new, higher rowid, which a later page reaches).
+  // Rows are written with INSERT OR REPLACE; a copy that still differs fails
+  // verifyCopy and is redone later.
   var COPY_PAGE = 2000;
   function fullCopyChunks(tail) {
-    var t = 0, offset = 0, started = false, done = false;
+    var t = 0, lastRowid = 0, started = false, done = false;
     return function nextChunk() {
       if (done) return null;
       while (t < MIRRORED.length) {
         var table = MIRRORED[t];
         var cols = tableColumns(sqlDb, table).map(function (c) { return c.name; });
-        if (!started) { started = true; offset = 0; return [{ statement: 'DELETE FROM ' + table, values: [] }]; }
-        var rows = cols.length ? selectAll('SELECT * FROM ' + table + ' ORDER BY rowid LIMIT ? OFFSET ?', [COPY_PAGE, offset]) : [];
+        if (!started) { started = true; lastRowid = 0; return [{ statement: 'DELETE FROM ' + table, values: [] }]; }
+        var rows = cols.length ? selectAll('SELECT rowid AS __copy_rowid, * FROM ' + table + ' WHERE rowid > ? ORDER BY rowid LIMIT ?', [lastRowid, COPY_PAGE]) : [];
         if (rows.length) {
-          offset += rows.length;
+          lastRowid = rows[rows.length - 1].__copy_rowid;
           var sql = 'INSERT OR REPLACE INTO ' + table + ' (' + cols.join(',') + ') VALUES (' + cols.map(function () { return '?'; }).join(',') + ')';
           return rows.map(function (row) { return { statement: sql, values: cols.map(function (c) { return row[c] === undefined ? null : row[c]; }) }; });
         }
@@ -1218,7 +1239,7 @@
     await moveIntoNative(store);
     metadataHealth.recoveredFrom = 'safety copy from ' + best.at;
     metadataHealth.status = 'recovered';
-    reportMetadataIssue('native-recovered', 'Recovered this phone\'s notes from the safety copy made ' + best.at + '.', 'info');
+    reportMetadataIssue('native-recovered', 'Recovered this device\'s notes from the safety copy made ' + best.at + '.', 'info');
     return true;
   }
   // Open the native store. Returns true when the working copy is ready (from
@@ -1948,8 +1969,8 @@
       try {
         tx(function () {
         if (mode === 'replace') {
-          write('DELETE FROM memos');
-          write('DELETE FROM finance_entries');
+          if (Array.isArray(bundle.memos)) write('DELETE FROM memos');
+          if (Array.isArray(bundle.finance)) write('DELETE FROM finance_entries');
           if (Array.isArray(bundle.planner)) write('DELETE FROM doc_entries WHERE variant=?', ['planner']);
           EXTRA_DOC_VARIANTS.forEach(function (v) {
             if (bundle.docs && Array.isArray(bundle.docs[v])) write('DELETE FROM doc_entries WHERE variant=?', [v]);
@@ -1997,15 +2018,8 @@
       return true;
     },
 
-    // ── whole-database files ─────────────────────────────────
-    // Export: the working copy as an SQLite file. The phone database key
-    // (native_meta) is never part of the working copy, so it never leaves.
-    exportDatabaseFile: function () {
-      if (!sqlDb) return null;
-      assertSqliteIntegrity(sqlDb, 'Database export');
-      return new Uint8Array(sqlDb.export());
-    },
-    // Check a chosen database file without touching the current data.
+    // Summarise a database file without touching the current data (the
+    // snapshot kept at the move to the phone database).
     inspectDatabaseFile: function (bytes) {
       validateSqliteBytes(bytes, 'Selected database file');
       var probe = new SQL.Database(new Uint8Array(sqliteBytesView(bytes)));
@@ -2028,31 +2042,6 @@
         };
       } finally { try { probe.close(); } catch (_e) {} }
     },
-    // Replace everything with a database file. The current data is kept as
-    // a checkpoint and put back if the new data cannot be stored.
-    importDatabaseFile: async function (bytes) {
-      if (engine === 'locked' || engine === 'unavailable') throw new Error('The phone database is not open.');
-      var summary = this.inspectDatabaseFile(bytes);
-      var checkpoint = this.createImportCheckpoint();
-      var next = new SQL.Database(new Uint8Array(sqliteBytesView(bytes)));
-      try { migrateSqliteSchema(next); assertSqliteIntegrity(next, 'Imported database'); }
-      catch (error) { try { next.close(); } catch (_e) {} throw error; }
-      var replaced = sqlDb;
-      sqlDb = next;
-      try { replaced.close(); } catch (_e) {}
-      dropRowPrints();
-      if (engine === 'native') { fullCopyPending = true; journal = []; }
-      schedulePersist(0);
-      try {
-        await flushNow();
-      } catch (error) {
-        this.restoreImportCheckpoint(checkpoint);
-        try { await flushNow(); } catch (_e) {}
-        throw error;
-      }
-      return summary;
-    },
-
     // ── the phone database (Android) ─────────────────────────
     storage: {
       engine: function () { return engine; },
@@ -2061,7 +2050,7 @@
       hasRecoveryPassword: function () { var s = nativeStore(); return s ? s.hasRecoveryPassword() : Promise.resolve(false); },
       setRecoveryPassword: function (password) {
         var s = nativeStore();
-        if (!s || engine !== 'native') return Promise.reject(new Error('Only the Android app keeps an encrypted phone database.'));
+        if (!s || engine !== 'native') return Promise.reject(new Error('Only the Android and desktop apps keep an encrypted database.'));
         return s.setRecoveryPassword(password);
       },
       unlock: async function (password) {

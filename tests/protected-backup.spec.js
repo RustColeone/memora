@@ -76,7 +76,7 @@ test('there is one backup route: database files are refused and change nothing',
   const refusal = 'This is a database file, not a backup. Restore a backup made with Export backup.';
   const { plain, sealed } = await page.evaluate(async password => {
     const b64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); };
-    const db = window.MemoStateDb.exportDatabaseFile();
+    const db = window.MemoStateDb.createImportCheckpoint();   // the SQLite bytes of the working copy
     return { plain: b64(db), sealed: b64(await window.MemoCrypto.encryptWithPassword(db, password)) };
   }, PASSWORD);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'memora-dbfile-'));
@@ -145,7 +145,7 @@ test('a restored phone shows the lock screen and opens with the recovery passwor
   // memo-storage-ui ran before init on the reloaded page; ask it to render.
   await page.evaluate(() => window.MemoStateDb.init());
   const lock = page.locator('dialog.storage-lock-dlg[open]');
-  await expect(lock).toContainText('The key that opens its database stayed on the old phone.');
+  await expect(lock).toContainText('The key that opens its database stayed on the old device.');
   await lock.locator('#storageLockPassword').fill('wrong');
   await lock.locator('.actions .primary').click();
   await expect(lock.locator('.password-dlg-error')).toHaveText('Wrong password. Try again.');

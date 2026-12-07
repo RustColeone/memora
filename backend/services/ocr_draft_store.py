@@ -1,7 +1,7 @@
 """
 services/ocr_draft_store.py — SQLite-backed OCR draft store.
 
-Drop-in replacement for OcrDraftService.  Same public API:
+Public API:
 
   create_draft(memo_id, variant, temp_bin)              -> dict
   get_draft(draft_id)                                   -> Optional[dict]
@@ -77,7 +77,7 @@ class OcrDraftStore:
 
     def get_draft_for_memo(self, memo_id: Optional[str], variant: str) -> Optional[Dict[str, Any]]:
         rows = self._db.fetchall(
-            "SELECT * FROM ocr_drafts WHERE variant=? AND memo_id IS ? ORDER BY updated_at DESC",
+            "SELECT * FROM ocr_drafts WHERE variant=? AND memo_id IS ? ORDER BY updated_at DESC LIMIT 1",
             [variant, memo_id],
         )
         return self._row_to_dict(rows[0]) if rows else None

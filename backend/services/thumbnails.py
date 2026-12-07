@@ -16,7 +16,10 @@ except Exception:  # pragma: no cover - Pillow always present in this project
 
 _RASTER_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 THUMB_DIRNAME = ".thumbs"
-_MIN_W, _MAX_W = 48, 1024
+# The widths the app asks for (MemoLazy.thumbUrl callers: finance 160, panel 200,
+# cards 240, library picker 320). Any other width is served the next size up,
+# so a caller cannot fill the disk with one cached copy per width.
+WIDTHS = (160, 200, 240, 320)
 
 
 def _safe_width(width):
@@ -24,7 +27,40 @@ def _safe_width(width):
         w = int(width)
     except (TypeError, ValueError):
         return None
-    return max(_MIN_W, min(_MAX_W, w))
+    if w <= 0:
+        return None
+    return next((allowed for allowed in WIDTHS if allowed >= w), WIDTHS[-1])
+
+
+def delete_thumbnails(upload_folder, filename):
+    """Remove every cached thumbnail of ``uploads/<filename>`` (all widths)."""
+    root = os.path.abspath(os.path.join(upload_folder, THUMB_DIRNAME))
+    try:
+        widths = os.listdir(root)
+    except OSError:
+        return
+    for width in widths:
+        width_root = os.path.join(root, width)
+        path = os.path.abspath(os.path.join(width_root, filename + ".jpg"))
+        if not path.startswith(width_root + os.sep):
+            continue  # traversal guard
+        try:
+            os.remove(path)
+        except OSError:
+            continue
+        remove_empty_dirs(os.path.dirname(path), stop=root)
+
+
+def remove_empty_dirs(folder, stop):
+    """Remove *folder* and its empty parents, never *stop* or anything above it."""
+    stop = os.path.abspath(stop)
+    folder = os.path.abspath(folder)
+    while folder != stop and folder.startswith(stop + os.sep):
+        try:
+            os.rmdir(folder)   # fails (and stops) when the folder is not empty
+        except OSError:
+            return
+        folder = os.path.dirname(folder)
 
 
 def get_or_create_thumbnail(upload_folder, filename, width):
@@ -52,6 +88,10 @@ def get_or_create_thumbnail(upload_folder, filename, width):
         if not fresh:
             os.makedirs(os.path.dirname(cache_path), exist_ok=True)
             with Image.open(src_path) as im:
+                # JPEG: decode at a reduced scale (1/2…1/8) close to the target
+                # instead of the full camera resolution — much faster and smaller.
+                if im.format == 'JPEG':
+                    im.draft('RGB', (w * 2, w * 2))
                 im = ImageOps.exif_transpose(im)  # honour camera orientation
                 im = im.convert("RGB")
                 im.thumbnail((w, w * 8))  # bound width to w; allow tall images

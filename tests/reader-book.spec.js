@@ -109,10 +109,10 @@ test('the lightbox is retired: card thumbnails open the reader, not the lightbox
   await seed(page);
   const r = await page.evaluate(() => ({
     noLightboxEl: document.getElementById('lightbox') === null,
-    stubOnly: typeof window.openLightbox === 'function' && /plug in/.test(window.openLightbox.toString()), // only the no-op stub remains
+    noLightboxModule: typeof window.closeLightbox === 'undefined' && (typeof window.openLightbox !== 'function' || /plug in/.test(window.openLightbox.toString())), // at most a no-op stub
   }));
   expect(r.noLightboxEl).toBe(true);   // lightbox markup no longer on the page
-  expect(r.stubOnly).toBe(true);       // real lightbox module not loaded
+  expect(r.noLightboxModule).toBe(true); // real lightbox module not loaded
   // Click a card thumbnail → reader opens.
   await page.waitForSelector('#feed .card[data-id="r1"] .thumbs img');
   await page.click('#feed .card[data-id="r1"] .thumbs img');

@@ -176,28 +176,6 @@ test('a damaged phone database is rebuilt from the newest safety copy', async ({
   expect(result).toEqual({ engine: 'native', status: 'recovered', ids: ['n1', 'n2'], damagedKept: true, recoveryPassword: 'set' });
 });
 
-test('a database file exports and imports back, without the phone key', async ({ page }) => {
-  await bootPhone(page);
-  const result = await page.evaluate(async () => {
-    MemoStateDb.saveEntries([{ id: 'keep', description: 'In the file', category: 'Work', tags: [], images: [], attachments: [], ts: 1 }], 'default');
-    await MemoStateDb.flush();
-    const file = MemoStateDb.exportDatabaseFile();
-    const SQL = await initSqlJs({ locateFile: f => '/static/vendor/' + f });
-    const probe = new SQL.Database(file);
-    const tables = probe.exec("SELECT name FROM sqlite_master WHERE type='table'")[0].values.map(r => r[0]);
-    probe.close();
-    MemoStateDb.saveEntries([{ id: 'later', description: 'Made after export', category: 'Work', tags: [], images: [], attachments: [], ts: 2 }], 'default');
-    await MemoStateDb.flush();
-    const summary = await MemoStateDb.importDatabaseFile(file);
-    let notMemora = null;
-    const other = new SQL.Database(); other.run('CREATE TABLE photos (id TEXT)');
-    try { MemoStateDb.inspectDatabaseFile(other.export()); } catch (e) { notMemora = e.message; }
-    return { hasKeyTable: tables.includes('native_meta'), summary: summary.memos, ids: MemoStateDb.loadEntries('default').map(e => e.id),
-      nativeRows: await __fakeNative.tableCount('memora', 'memos'), notMemora };
-  });
-  expect(result).toEqual({ hasKeyTable: false, summary: 1, ids: ['keep'], nativeRows: 1, notMemora: 'This file is not a Memora database.' });
-});
-
 test('a phone database under another key is locked, and the copy kept at the switch restores it', async ({ page }) => {
   // Older data in the snapshot file, moved in on first launch.
   await page.goto('/queue-harness.html');
@@ -258,4 +236,17 @@ test('the unencrypted kept copy is removed only after both safety copies prove g
     entries: MemoStateDb.loadEntries('default').map(e => e.id),
   }));
   expect(later).toEqual({ retired: true, kept: false, entries: ['r1'] });
+});
+
+test('a key store that cannot answer just now never makes a new key', async ({ page }) => {
+  await bootPhone(page, () => {
+    const plugin = window.Capacitor.Plugins.CapacitorSQLite;
+    window.__newKeys = 0;
+    const set = plugin.setEncryptionSecret;
+    plugin.setEncryptionSecret = async options => { window.__newKeys++; return set(options); };
+    plugin.isSecretStored = async () => { throw new Error('Memora could not unlock its stored key just now'); };
+  });
+  const result = await page.evaluate(() => ({ newKeys: window.__newKeys, engine: MemoStateDb.storage.engine() }));
+  expect(result.newKeys).toBe(0);
+  expect(result.engine).not.toBe('native');
 });

@@ -33,19 +33,21 @@ public class PlannerRemindersPlugin extends Plugin {
     }
     @PermissionCallback private void permissionResult(PluginCall call) { status(call); }
     @PluginMethod public void settings(PluginCall call) {
+        android.app.Activity activity = getActivity();
+        if (activity == null) { call.reject("Memora is not on screen"); return; }
         Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             Uri.parse("package:" + getContext().getPackageName()));
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 try {
-                    getActivity().startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    activity.startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName()));
                 } catch (ActivityNotFoundException missing) {
-                    getActivity().startActivity(details);
+                    activity.startActivity(details);
                 }
-            } else getActivity().startActivity(details);
+            } else activity.startActivity(details);
             call.resolve();
-        } catch (ActivityNotFoundException missing) {
+        } catch (ActivityNotFoundException | SecurityException missing) {
             call.reject("Notification settings are unavailable on this device", missing);
         }
     }
@@ -54,8 +56,13 @@ public class PlannerRemindersPlugin extends Plugin {
         catch (Exception e) { call.reject("Could not save reminders", e); }
     }
     @PluginMethod public void consumeOpen(PluginCall call) {
-        boolean open = getActivity().getIntent().getBooleanExtra("plannerReminder", false);
-        getActivity().getIntent().removeExtra("plannerReminder");
+        android.app.Activity activity = getActivity();
+        Intent intent = activity != null ? activity.getIntent() : null;
+        boolean open = false;
+        if (intent != null) {
+            try { open = intent.getBooleanExtra("plannerReminder", false); } catch (RuntimeException ignored) {}
+            intent.removeExtra("plannerReminder");
+        }
         JSObject result = new JSObject(); result.put("open", open); call.resolve(result);
     }
 }

@@ -47,7 +47,7 @@ test('a dropped-in mod is listed, off until turned on, then adds its menu item a
   expect(await page.evaluate(() => window.MemoMods.state())).toEqual({});
   await expect(page.locator('#modsMenuSection button')).toHaveCount(0);
   // Settings → Mods shows it with a switch, and the folder.
-  await page.evaluate(() => { window.MemoMods.render(); document.getElementById('settingsDlg').showModal(); });
+  await page.evaluate(() => { window.MemoMods.render(); document.getElementById('settingsDlg').showModal(); document.getElementById('modsSection').classList.remove('collapsed'); });
   const section = page.locator('#modsSection');
   await expect(section).toContainText('Notebook stats');
   await expect(section).toContainText(path.join(profile, 'mods'));
@@ -92,7 +92,7 @@ test('a mod that throws is reported, and the app keeps working', async () => {
   // memora.url() reaches the mod's own files.
   expect(state['reads-file']).toBe('loaded');
   expect(await page.evaluate(() => window.__readsFile)).toBe('world');
-  await page.evaluate(() => { window.MemoMods.render(); document.getElementById('settingsDlg').showModal(); });
+  await page.evaluate(() => { window.MemoMods.render(); document.getElementById('settingsDlg').showModal(); document.getElementById('modsSection').classList.remove('collapsed'); });
   await expect(page.locator('#modsSection .mod-error')).toHaveCount(2);
   // The notebook still saves.
   await page.evaluate(() => { window.MemoStateDb.saveEntries([{ id: 'ok', description: 'still fine', category: 'T', tags: [], images: [], attachments: [], ts: Date.now() }], 'default'); return window.MemoStateDb.flush(); });

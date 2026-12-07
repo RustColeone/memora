@@ -48,29 +48,30 @@ class OperationsService:
             op_type = op.get('type')
             entry_id = op.get('entryId')
 
+            # Ops read back from the log carry every payload key, None when the
+            # op had no such field (a create or update logged without data).
+            data = op.get('data')
             if op_type == 'create':
-                entries[entry_id] = op.get('data', {})
+                entries[entry_id] = dict(data) if isinstance(data, dict) else {}
                 entries[entry_id]['id'] = entry_id
             elif op_type == 'update':
                 if entry_id in entries:
-                    if 'data' in op:
-                        entries[entry_id].update(op['data'])
-                    elif 'field' in op and 'value' in op:
-                        entries[entry_id][op['field']] = op['value']
+                    if isinstance(data, dict):
+                        entries[entry_id].update(data)
+                    elif op.get('field') is not None:
+                        entries[entry_id][op['field']] = op.get('value')
             elif op_type == 'delete':
                 if entry_id in entries:
-                    entries[entry_id]['deletedAt'] = datetime.utcfromtimestamp(op['timestamp'] / 1000).isoformat() + 'Z'
-                    entries[entry_id]['deletedBy'] = op.get('deviceId', 'unknown')
+                    entries[entry_id]['deletedAt'] = datetime.utcfromtimestamp((op.get('timestamp') or 0) / 1000).isoformat() + 'Z'
+                    entries[entry_id]['deletedBy'] = op.get('deviceId') or 'unknown'
             elif op_type == 'addImage':
-                if entry_id in entries:
-                    if 'images' not in entries[entry_id]:
-                        entries[entry_id]['images'] = []
-                    entries[entry_id]['images'].append(op.get('url'))
+                if entry_id in entries and op.get('url'):
+                    entries[entry_id].setdefault('images', [])
+                    entries[entry_id]['images'].append(op['url'])
             elif op_type == 'addAttachment':
-                if entry_id in entries:
-                    if 'attachments' not in entries[entry_id]:
-                        entries[entry_id]['attachments'] = []
-                    entries[entry_id]['attachments'].append(op.get('attachment'))
+                if entry_id in entries and op.get('attachment'):
+                    entries[entry_id].setdefault('attachments', [])
+                    entries[entry_id]['attachments'].append(op['attachment'])
 
         return list(entries.values())
 
@@ -83,10 +84,17 @@ class OperationsService:
         (for an entry the server does not have) is reported in `rejected`
         instead of being acknowledged as if it had been saved.
         """
+        operations = payload.get('operations', []) if isinstance(payload, dict) else None
+        if not isinstance(operations, list):
+            return {'success': False, 'message': 'Send {"operations": [...]}'}, 400
         assigned, failures, rejected = [], [], []
+        server_error = False   # a malformed op is the sender's error (400); a crash is ours (500)
         owner = getattr(apply_op, '__self__', None)
         lock = getattr(owner, 'lock', None)
-        for client_op in payload.get('operations', []):
+        for client_op in operations:
+            if not isinstance(client_op, dict):
+                failures.append({'clientOpId': None, 'error': 'Invalid operation'})
+                continue
             if client_op.get('type') not in ('create', 'update', 'delete', 'addImage', 'addAttachment') or not client_op.get('entryId'):
                 failures.append({'clientOpId': client_op.get('clientOpId'), 'error': 'Invalid operation'})
                 continue
@@ -116,9 +124,11 @@ class OperationsService:
                         op_id = self.append_operation(operation, variant)
                     assigned.append({'clientOpId': client_id, 'serverOpId': op_id, 'duplicate': False})
             except Exception as exc:
+                server_error = True
                 failures.append({'clientOpId': client_op.get('clientOpId'), 'entryId': client_op.get('entryId'), 'error': str(exc)})
+        status = 500 if server_error else 400 if failures else 200
         return {'success': not failures, 'operations': assigned, 'failures': failures, 'rejected': rejected,
-                'serverTime': int(time.time() * 1000)}, 500 if failures else 200
+                'serverTime': int(time.time() * 1000)}, status
 
     def handle_pull_operations(self, since_op_id: int, variant: str, limit=None, snapshot_offset=0, snapshot_id=None):
         """Return the operations after *since_op_id*, or a snapshot when the

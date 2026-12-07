@@ -138,13 +138,12 @@ test('SyncManager delegates the five-minute cadence to OperationQueue', async ({
     const queue = window.OperationQueue;
     const manager = window.SyncManager;
     queue.destroy();
-    manager.destroy();
     queue.processQueue = async () => {};
+    await manager.init();
     await manager.init();
     return {
       lifecycle: window.__syncLifecycleProbe.snapshot(),
       queueInterval: queue.autoSyncInterval !== null,
-      managerInterval: manager.syncState.autoSyncInterval,
     };
   });
 
@@ -156,7 +155,6 @@ test('SyncManager delegates the five-minute cadence to OperationQueue', async ({
       beforeunload: 1,
     },
     queueInterval: true,
-    managerInterval: null,
   });
 });
 
@@ -164,7 +162,7 @@ test('media upload remaps imageMeta to the server path without a leading slash',
   await boot(page);
 
   const result = await page.evaluate(async () => {
-    window.MemoStateDb = { ready: () => true };
+    window.MemoStateDb = { ready: () => true, readBlob: async () => new Blob(['jpeg']) };
     const queue = window.OperationQueue;
     queue.uploadFile = async () => '/uploads/2026-08-03/renamed.jpg';
     const op = {

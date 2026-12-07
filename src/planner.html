@@ -28,6 +28,17 @@
 </head>
 
 <body class="planner-page">
+    <!-- Privacy boot guard: if Planner is Level 3, cover the screen before first
+         paint so locked content never flashes (same as index.html). -->
+    <script>
+        (function () {
+            try {
+                var levels = JSON.parse(localStorage.getItem('memo_privacy_boot_v1') || '{}');
+                if (Number(levels.planner) === 3) document.documentElement.classList.add('privacy-boot-pending', 'privacy-boot-locked');
+            } catch (_e) {}
+        })();
+    </script>
+    {% include 'partials/privacy-lock.html' %}
     {% include 'partials/planner-view.html' %}
     {% include 'partials/dialogs-media-tools.html' %}
     {% include 'partials/dialog-about.html' %}
@@ -42,6 +53,7 @@
     <script src="/static/js/memo/memo-i18n-app.js"></script>
     <script src="/static/js/memo/memo-auth.js"></script>
     <script src="/static/js/memo/memo-transport.js"></script>
+    <script src="/static/js/memo/memo-ai-key.js"></script>
     <script src="/static/js/memo/memo-lifecycle.js"></script>
     <script src="/static/js/memo/memo-dom.js"></script>
     <script src="/static/js/memo/memo-restore.js"></script>
@@ -60,6 +72,8 @@
     <script src="/static/js/memo/memo-about.js"></script>
     <script src="/static/js/memo/memo-image-editor-loader.js"></script>
     <script src="/static/js/memo/memo-image-draft.js"></script>
+    <script src="/static/js/memo/memo-custom-select.js"></script>
+    <script src="/static/js/memo/memo-privacy.js"></script>
     <script src="/static/js/memo/memo-operation-queue.js"></script>
     <script src="/static/js/memo/memo-vault.js"></script>
     <script src="/static/js/memo/memo-vault-ui.js"></script>
@@ -76,6 +90,8 @@
     <script defer src="/static/vendor/jszip.min.js"></script>
     <script src="/static/js/memo/memo-backup.js"></script>
     <script src="/static/js/memo/memo-backup-ui.js"></script>
+    <script src="/static/js/memo/memo-agent-tokens.js"></script>
+    <script src="/static/js/memo/memo-settings-nav.js"></script>
     <script src="/static/js/memo/memo-ctxmenu.js"></script>
         <!-- Standalone media tools are export-only on Planner; they do not load the
             Memo entry editor or any of its state. -->
@@ -94,6 +110,12 @@
     <script src="/static/js/planner/planner-today.js"></script>
     <script src="/static/js/planner/planner-menu.js"></script>
     <script src="/static/js/planner/planner-app.js"></script>
+    <!-- Privacy gate once the planner is up (index.html does the same after its shell boots). -->
+    <script>
+        Promise.resolve(window.Planner && window.Planner.ready).then(function () {
+            if (window.MemoPrivacy && window.MemoPrivacy.initialize) return window.MemoPrivacy.initialize();
+        }).catch(function (e) { console.error('[Privacy] init failed', e); });
+    </script>
     <!-- Mods last: they build on everything above (memo-mods.js) -->
     <script src="/static/js/memo/memo-mods.js"></script>
 </body>

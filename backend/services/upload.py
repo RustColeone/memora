@@ -5,6 +5,8 @@ from datetime import datetime
 
 from werkzeug.utils import secure_filename
 
+from services.thumbnails import delete_thumbnails, remove_empty_dirs
+from services.upload_paths import upload_url_to_path
 from services.upload_request import parse_upload_file_from_request
 
 
@@ -59,19 +61,29 @@ class UploadService:
             'size': os.path.getsize(dest),
         }, 201
 
-    def delete_upload_url(self, image_url: str):
+    def delete_upload_url(self, image_url: str, still_used: bool = False):
+        """An entry let go of *image_url*.
+
+        The hashbook counts how many times the same bytes were uploaded (each
+        duplicate upload hands back the same URL). Every release takes one off
+        that count. While another entry still shows the file it stays, with
+        the count kept at one or more; the last release removes the file and
+        its cached thumbnails.
+        """
         with self.lock:
+            if still_used:
+                self.hashbook.release_reference_by_path(image_url)
+                return
             return self._delete_upload_url(image_url)
 
     def _delete_upload_url(self, image_url: str):
-        if not image_url or not image_url.startswith('/uploads/'):
+        full_path = upload_url_to_path(image_url, self.upload_folder)
+        if not full_path:
             return
-
-        rel = os.path.normpath(image_url.lstrip('/'))
-        full_path = os.path.join(self.base_dir, rel)
 
         if not os.path.exists(full_path):
             self.hashbook.remove_records_by_path(image_url)
+            self._delete_thumbnails(image_url)
             return
 
         try:
@@ -86,11 +98,14 @@ class UploadService:
             except OSError:
                 pass
             self.hashbook.remove_records_by_path(image_url)
+        if deletion_result is not False:   # the file is gone
+            self._delete_thumbnails(image_url)
 
-        try:
-            os.removedirs(os.path.dirname(full_path))
-        except OSError:
-            pass
+        uploads_root = os.path.realpath(self.upload_folder)
+        remove_empty_dirs(os.path.dirname(full_path), stop=uploads_root)
+
+    def _delete_thumbnails(self, image_url: str):
+        delete_thumbnails(self.upload_folder, image_url[len('/uploads/'):])
 
     def handle_file_object(self, file_obj):
         with self.lock:

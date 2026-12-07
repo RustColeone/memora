@@ -10,9 +10,11 @@
  * switching a tab is detach/attach + reload-this-variant-from-the-store + paint.
  *
  * The op-queue is variant-scoped by window.MEMO_VARIANT with a single active
- * entryStore. On each switch the shell keeps those correct: memo/finance use the
- * default store (MemoCore); planner registers its own. saveQueue() before / the
- * variant flip / reloadQueue() after keep each variant's op-log isolated.
+ * entryStore (memo/finance use the default MemoCore store; planner registers its
+ * own). Both change in ONE synchronous step, after any awaited work: for
+ * memo/finance inside MemoCore.switchVariant, for planner in
+ * Planner.Store.activate()/load(). A sync pass between awaits therefore always
+ * sees a matching variant, store and queue.
  */
 (function (global) {
   'use strict';
@@ -22,7 +24,6 @@
   var plannerRef = null;     // #view-planner element (may be detached)
   var plannerMounted = false;
   var plannerLoading = false;
-  var plannerEntryStore = null;
 
   var PLANNER_SCRIPTS = [
     'planner-store', 'planner-ui', 'planner-calendar', 'planner-todos', 'planner-archive',
@@ -168,15 +169,10 @@
     v = normalizeVariant(v);
     if (v === 'planner') return showPlanner();
     if (currentVariant === v) { closeBrandMenu(); return; }
-    var wasPlanner = (currentVariant === 'planner');
     var q = oq();
-    if (wasPlanner) {
-      // Persist planner's op-queue, hand the store back to memo/finance.
-      try { if (q && q.saveQueue) q.saveQueue(); } catch (_e) {}
-      if (global.MemoContracts && global.MemoContracts.registerService) {
-        global.MemoContracts.registerService('entryStore', null);
-      }
-    }
+    // Persist planner's op-queue; MemoCore.switchVariant hands the store back
+    // to memo/finance in the same step that flips MEMO_VARIANT.
+    if (currentVariant === 'planner') { try { if (q && q.saveQueue) q.saveQueue(); } catch (_e) {} }
     await runSwitchTransition(async function () {
       showDom('main');
       applyVariantChrome(v);
@@ -196,8 +192,7 @@
     // Persist the outgoing memo/finance queue + entries before leaving.
     try { if (q && q.saveQueue) q.saveQueue(); } catch (_e) {}
     try { if (global.MemoCore && global.MemoCore.flushPersistence) await global.MemoCore.flushPersistence(); } catch (_e) {}
-    // Enter the planner variant context.
-    global.MEMO_VARIANT = 'planner';
+    // MEMO_VARIANT becomes 'planner' together with the planner store (below).
     try { localStorage.setItem('memo_variant', 'planner'); } catch (_e) {}
     // The crossfade IS the planner's entrance; suppress planner-app's own
     // first-mount panel stagger so it doesn't replay a second motion after the
@@ -216,19 +211,16 @@
           }
           try {
             await loadPlannerScripts();
-            await global.Planner?.ready;  // planner-app self-inits against the mounted DOM
+            // planner-app self-inits against the mounted DOM; Store.load()
+            // activates the planner variant once its storage is up.
+            await global.Planner?.ready;
             plannerMounted = true;
-            if (global.MemoContracts && global.MemoContracts.getService) {
-              plannerEntryStore = global.MemoContracts.getService('entryStore');
-            }
           } catch (e) { console.error('Planner load failed:', e); }
           plannerLoading = false;
         }
       } else {
-        // Re-activate: re-point the op-queue + store at planner, reload + render.
-        if (global.MemoContracts && plannerEntryStore) global.MemoContracts.registerService('entryStore', plannerEntryStore);
-        try { if (q && q.reloadQueue) q.reloadQueue(); } catch (_e) {}
-        try { global.MemoRestore?.prepare('planner'); if (global.Planner?.Store?.reload) global.Planner.Store.reload(); await global.MemoRestore?.ready(); } catch (_e) {}
+        // Re-activate: variant + store + entries switch in one synchronous step.
+        try { global.MemoRestore?.prepare('planner'); global.Planner.Store.activate(); await global.MemoRestore?.ready(); } catch (_e) {}
       }
     });
     currentVariant = 'planner';

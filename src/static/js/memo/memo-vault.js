@@ -237,8 +237,15 @@
       if (!!keys[i].isDefault !== want) await save(Object.assign({}, keys[i], { isDefault: want }));
     }
   }
+  // On the encrypted phone/desktop database the cache may live in the store;
+  // anywhere else (including a phone whose move to native storage failed and
+  // still runs on the plain snapshot file) it stays in session memory.
   function aiStore() {
-    if (native() && sdb()) return { get: function () { return sdb().getItem(AI_CACHE_KEY); }, set: function (v) { if (v) sdb().setItem(AI_CACHE_KEY, v); else if (sdb().removeItem) sdb().removeItem(AI_CACHE_KEY); else sdb().setItem(AI_CACHE_KEY, null); } };
+    var s = sdb();
+    if (s && s.storage && s.storage.engine() === 'native') return { get: function () { return sdb().getItem(AI_CACHE_KEY); }, set: function (v) { if (v) sdb().setItem(AI_CACHE_KEY, v); else if (sdb().removeItem) sdb().removeItem(AI_CACHE_KEY); else sdb().setItem(AI_CACHE_KEY, null); } };
+    // A plain copy an older build left in an unencrypted store is removed (the
+    // cache is rebuilt the next time the Vault is unlocked).
+    if (s && s.getItem(AI_CACHE_KEY)) s.setItem(AI_CACHE_KEY, null);
     return {
       get: function () { try { return JSON.parse(sessionStorage.getItem('memo_' + AI_CACHE_KEY) || 'null'); } catch (_e) { return null; } },
       set: function (v) { try { if (v) sessionStorage.setItem('memo_' + AI_CACHE_KEY, JSON.stringify(v)); else sessionStorage.removeItem('memo_' + AI_CACHE_KEY); } catch (_e) {} }

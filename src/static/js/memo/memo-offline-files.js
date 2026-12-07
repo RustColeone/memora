@@ -12,7 +12,10 @@
       for (const url of [...(entry.images || []), ...(entry._storedPaths || []), ...(entry.attachments || []).map(a => a.url || a.storedPath)]) {
         if (typeof url !== 'string') continue;
         const match = url.match(/(?:^|\/)uploads\/([^?#]+)/);
-        if (match) files.set('uploads/' + match[1], { path: 'uploads/' + match[1], entryId: entry.id });
+        // The path comes from a server URL: never one that climbs out of the store.
+        if (match && !match[1].split('/').some(part => !part || part === '.' || part === '..') && !match[1].includes('\\')) {
+          files.set('uploads/' + match[1], { path: 'uploads/' + match[1], entryId: entry.id });
+        }
       }
     }
     return [...files.values()];
@@ -56,7 +59,9 @@
   function snapshot() {
     const relevant = [...states.values()].filter(s => s.apiBase === base());
     const files = relevant.flatMap(s => s.files.map(f => ({ ...f, variant: s.variant })));
-    return { checked: relevant.length === 3, running: relevant.some(s => s.running || s.next),
+    // Checked once the three core collections have been scanned (the Vault and
+    // other collections are queued too, so this is not a count).
+    return { checked: ['default', 'finance', 'planner'].every(v => relevant.some(s => s.variant === v)), running: relevant.some(s => s.running || s.next),
       total: files.length, ready: files.filter(f => f.status === 'ready').length,
       failed: files.filter(f => f.status === 'failed'), pending: files.filter(f => f.status !== 'ready').length };
   }

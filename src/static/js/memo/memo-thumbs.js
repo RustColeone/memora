@@ -73,7 +73,41 @@
 
   // Canvas downscale -> JPEG blob. Ported from ImageDB's resizeBlob, minus its
   // import-pipeline specifics; same safety limits and timeout.
+  // Decode off the main thread when the WebView can (createImageBitmap), so
+  // making thumbnails no longer stalls scrolling; the <img> path below is the
+  // fallback. Same limits and output either way.
   function resizeBlob(blob, maxPx, quality) {
+    if (typeof global.createImageBitmap !== 'function') return resizeBlobViaImage(blob, maxPx, quality);
+    var bitmap = null;
+    return withTimeout(global.createImageBitmap(blob), DECODE_TIMEOUT_MS).then(function (bmp) {
+      bitmap = bmp;
+      var w0 = bmp.width, h0 = bmp.height;
+      if (!w0 || !h0 || w0 > MAX_DECODE_EDGE || h0 > MAX_DECODE_EDGE || (w0 * h0) > MAX_DECODE_PIXELS) {
+        throw new Error('image exceeds the decode safety limit');
+      }
+      if (Math.max(w0, h0) <= maxPx) return null;   // already small enough
+      var scale = maxPx / Math.max(w0, h0);
+      var w = Math.max(1, Math.round(w0 * scale)), h = Math.max(1, Math.round(h0 * scale));
+      var canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      var ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('canvas unavailable');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(bmp, 0, 0, w, h);
+      return new Promise(function (resolve, reject) {
+        canvas.toBlob(function (out) { if (out) resolve(out); else reject(new Error('thumbnail encoding failed')); }, 'image/jpeg', quality);
+      });
+    }, function () {
+      return resizeBlobViaImage(blob, maxPx, quality);   // a format createImageBitmap refuses
+    }).finally(function () { if (bitmap && bitmap.close) bitmap.close(); });
+  }
+  function withTimeout(promise, ms) {
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () { reject(new Error('thumbnail decode timed out')); }, ms);
+      promise.then(function (v) { clearTimeout(timer); resolve(v); }, function (e) { clearTimeout(timer); reject(e); });
+    });
+  }
+  function resizeBlobViaImage(blob, maxPx, quality) {
     return new Promise(function (resolve, reject) {
       var img = new Image();
       var src = URL.createObjectURL(blob);

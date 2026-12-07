@@ -283,6 +283,18 @@ _CURRENT_VERSION = max(v for v, _ in _MIGRATIONS)
 # This guard is additive, idempotent, and version-independent: it re-adds only
 # what is genuinely missing, whatever the counter says. It never drops or
 # rewrites a column, so columns an unrelated branch added are left untouched.
+# The same problem for whole tables: a database stamped v11 by an older branch
+# skipped v7/v8, so POST /api/agent/v1/proposals failed with "no such table:
+# ai_contacts". Each numbered migration below is idempotent (CREATE TABLE IF NOT
+# EXISTS, INSERT OR IGNORE); when any table it makes is missing it runs again,
+# whatever the counter says.
+_REQUIRED_TABLE_MIGRATIONS: Dict[int, List[str]] = {
+    3: ['planner_entries'],
+    6: ['operation_receipts'],
+    7: ['vault_entries'],
+    8: ['ai_contacts', 'ai_messages'],
+}
+
 _REQUIRED_COLUMNS: Dict[str, Dict[str, str]] = {
     'memos': {
         'image_meta': 'TEXT',
@@ -427,8 +439,29 @@ class Database:
                         (version, int(time.time() * 1000)),
                     )
 
-        # Version-independent backstop — see _REQUIRED_COLUMNS.
+        # Version-independent backstops — see _REQUIRED_TABLE_MIGRATIONS and
+        # _REQUIRED_COLUMNS.
+        self._ensure_required_tables(con)
         self._ensure_required_columns(con)
+
+    @staticmethod
+    def _ensure_required_tables(con: sqlite3.Connection):
+        """Re-run an idempotent migration whose tables are missing."""
+        existing = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        migrations = dict(_MIGRATIONS)
+        for version, tables in _REQUIRED_TABLE_MIGRATIONS.items():
+            missing = [t for t in tables if t not in existing]
+            if not missing:
+                continue
+            try:
+                with Database._transaction(con):
+                    for statement in migrations[version].split(";"):
+                        stmt = statement.strip()
+                        if stmt:
+                            con.execute(stmt)
+                print(f"🛠️  schema self-heal: re-ran migration v{version} for missing table(s) {', '.join(missing)}")
+            except sqlite3.Error as exc:
+                print(f"⚠️  schema self-heal could not create {', '.join(missing)}: {exc}")
 
     @staticmethod
     def _ensure_required_columns(con: sqlite3.Connection):
@@ -533,21 +566,6 @@ class Database:
             except sqlite3.OperationalError as exc:
                 print(f"⚠️ Could not reclaim database space: {exc}")
                 return False
-
-    def restore_from(self, source: 'Database'):
-        """Restore through SQLite itself, keeping existing WAL connections valid.
-
-        The caller has verified/migrated the staged source. Readers and writers
-        share this lock; SQLite's backup transaction replaces the destination
-        atomically instead of copying over a live database file.
-        """
-        with self._lock, source._lock:
-            destination = self._get_connection()
-            if destination.in_transaction:
-                raise RuntimeError('Cannot restore during an active database transaction')
-            source._get_connection().backup(destination)
-            if destination.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
-                raise DatabaseIntegrityError(self._path, 'Restored database verification failed')
 
     def schema_version(self) -> int:
         """Return the currently applied schema version."""

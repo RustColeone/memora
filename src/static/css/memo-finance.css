@@ -16,24 +16,6 @@
 }
 
 /* PDF thumb (finance) */
-.inline-thumbs .pdf-thumb {
-    width: 56px;
-    height: 56px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--input-bg);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 10px;
-    font-weight: 600;
-    text-decoration: none;
-    color: var(--text);
-    letter-spacing: .5px;
-}
-@media (hover: hover) { .inline-thumbs .pdf-thumb:hover { 
-    background: var(--button-bg);
-} }
 
 /* Use table mode only when the feed says so */
 .feed[data-listmode="table"] {
@@ -126,9 +108,6 @@ body.finance-variant main {
     color: var(--muted);
 }
 
-/* Keep sticky totals behind the floating action button */
-.floating .fab { position: relative; z-index: 10; }
-
 /* Table footer totals styling to match table */
 .listtable tfoot td {
     border-top: 2px solid var(--border);
@@ -170,8 +149,7 @@ body.finance-variant main {
 .filelist-cell .more-files { font-size: 10px; }
 
 .listtable .col-price,
-.listtable .col-tax,
-.listtable .col-adj {
+.listtable .col-tax {
     width: clamp(50px, 12vw, 130px);
     text-align: right;
 }
@@ -583,8 +561,7 @@ button.sheet-switch { cursor: pointer; }
     }
     .feed[data-listmode="table"] .tablewrap > .listtable colgroup,
     .feed[data-listmode="table"] .tablewrap > .listtable thead { display: none; }
-    .feed[data-listmode="table"] .tablewrap > .listtable > tbody,
-    .feed[data-listmode="table"] .tablewrap > .listtable > tfoot { display: block; }
+    .feed[data-listmode="table"] .tablewrap > .listtable > tbody { display: block; }
 
     /* Month dividers read as section headings instead of another card. */
     .feed[data-listmode="table"] .tablewrap > .listtable tr.month-row {
@@ -710,14 +687,6 @@ button.sheet-switch { cursor: pointer; }
         text-align: right;
         white-space: nowrap;
     }
-    .feed[data-listmode="table"] .tablewrap > .listtable tr.entry-row > td.col-total::before {
-        content: attr(data-label);
-        color: var(--muted);
-        font-size: 8.5px;
-        font-weight: 600;
-        letter-spacing: .04em;
-        text-transform: uppercase;
-    }
     /* Description and tags live in the same table cell. Promoting their direct
        children lets tags precede the attachment disclosure on mobile without
        changing the desktop table markup. */
@@ -838,7 +807,6 @@ button.sheet-switch { cursor: pointer; }
     .feed[data-listmode="table"] .tablewrap > .listtable tr.entry-row > td.col-tax { display: none; }
 
     /* Grand totals use the same hierarchy as a transaction card. */
-    .feed[data-listmode="table"] .tablewrap > .listtable > tfoot { margin-top: 14px; }
     .feed[data-listmode="table"] .tablewrap > .listtable tr.totals-row {
         display: grid;
         grid-template-columns: 1fr 1fr;
@@ -894,10 +862,9 @@ button.sheet-switch { cursor: pointer; }
     }
 }
 
-/* Phone rows: the amount is the row's only figure, so it needs no label, and
-   the Totals footer repeats "Spending by category" under the + button. */
+/* Phone rows: no Totals footer — it repeats "Spending by category" under the
+   + button. (The amount is the row's only figure, so it carries no label.) */
 @media (max-width: 640px) {
-    .feed[data-listmode="table"] .tablewrap > .listtable tr.entry-row > td.col-total::before { content: none; }
     .feed[data-listmode="table"] .tablewrap > .listtable > tfoot { display: none; }
 }
 
@@ -953,13 +920,11 @@ body.finance-variant #entryDlg .content:not(.fx-open-tax) #fxTaxSlotSolo { displ
 
 #entryDlg.fx-dialog .fx-lbl { display: block; font-size: 12px; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; font-weight: 600; }
 #entryDlg.fx-dialog .fx-hint { font-size: 13px; color: var(--muted); line-height: 1.4; }
-#entryDlg.fx-dialog .fx-hint[hidden] { display: none; }
 #entryDlg.fx-dialog .fx-total,
 #entryDlg.fx-dialog .fx-cat,
 #entryDlg.fx-dialog .fx-when,
-#entryDlg.fx-dialog .fx-details,
 #entryDlg.fx-dialog .fx-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-#entryDlg.fx-dialog .fx-details { gap: 14px; }
+#entryDlg.fx-dialog .fx-details { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 body.finance-variant #entryDlg .fx-desc-row textarea { min-height: 46px; resize: vertical; }
 
 /* The amount */
@@ -1006,7 +971,6 @@ body.finance-variant #entryDlg .fx-desc-row textarea { min-height: 46px; resize:
 #entryDlg.fx-dialog .fx-kind-discount { background: color-mix(in srgb, var(--accent2) 18%, transparent); color: var(--accent2); }
 #entryDlg.fx-dialog .fx-in { box-sizing: border-box; width: 100%; min-height: 44px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--input-bg); color: var(--text); font: inherit; font-size: 15px; }
 #entryDlg.fx-dialog .fx-in:focus { border-color: var(--accent); outline: none; }
-#entryDlg.fx-dialog .fx-in[hidden] { display: none; }
 #entryDlg.fx-dialog .fx-num { text-align: right; font-variant-numeric: tabular-nums; }
 #entryDlg.fx-dialog .fx-edit { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 14px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--accent) 8%, var(--card)); box-shadow: inset 3px 0 0 var(--accent); }
 #entryDlg.fx-dialog .fx-edit .fx-field > label,
@@ -1037,33 +1001,27 @@ body.finance-variant #entryDlg .fx-desc-row textarea { min-height: 46px; resize:
 #entryDlg.fx-dialog .fx-sums { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--border); }
 #entryDlg.fx-dialog .fx-sum,
 #entryDlg.fx-dialog .fx-taxrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; color: color-mix(in srgb, var(--text) 78%, var(--muted)); font-variant-numeric: tabular-nums; }
-#entryDlg.fx-dialog .fx-sum[hidden] { display: none; }
 #entryDlg.fx-dialog .fx-sum.fx-big { font-size: 17px; font-weight: 700; color: var(--text); }
 #entryDlg.fx-dialog .fx-taxlbl { flex: 1; }
 #entryDlg.fx-dialog .fx-tax { width: 112px; min-height: 38px; padding: 6px 10px; flex: none; }
 #entryDlg.fx-dialog .fx-taxamt { min-width: 56px; text-align: right; }
 #entryDlg.fx-dialog #fxTaxSlotSolo { padding: 10px 14px 0; }
 #entryDlg.fx-dialog .fx-ok { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--accent2); }
-#entryDlg.fx-dialog .fx-ok[hidden] { display: none; }
 #entryDlg.fx-dialog .fx-warn { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--border)); border-radius: 14px; background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
-#entryDlg.fx-dialog .fx-warn[hidden] { display: none; }
 #entryDlg.fx-dialog .fx-warn p { margin: 0; font-size: 14px; line-height: 1.45; }
 
 /* Scan a receipt, and what a scan filled in */
 #entryDlg.fx-dialog .fx-scan { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 64px; padding: 10px 16px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 14px; background: color-mix(in srgb, var(--accent) 10%, var(--card)); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-#entryDlg.fx-dialog .fx-scan[hidden] { display: none; }
 #entryDlg.fx-dialog .fx-scan svg { flex: none; color: var(--accent); }
 #entryDlg.fx-dialog .fx-scan-text { display: flex; flex-direction: column; gap: 2px; }
 #entryDlg.fx-dialog .fx-scan-title { font-size: 16px; font-weight: 700; }
 #entryDlg.fx-dialog .fx-scan-sub { font-size: 13px; color: var(--muted); }
 #entryDlg.fx-dialog .fx-banner { display: flex; align-items: flex-start; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
-#entryDlg.fx-dialog .fx-banner[hidden] { display: none; }
 #entryDlg.fx-dialog .fx-banner-thumb { flex: none; width: 52px; height: 68px; object-fit: cover; border-radius: 6px; background: var(--chip); }
 #entryDlg.fx-dialog .fx-banner-text { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 #entryDlg.fx-dialog .fx-banner-text p { margin: 0; font-size: 14px; line-height: 1.45; }
 #entryDlg.fx-dialog .fx-banner-sub { font-size: 13px; color: var(--muted); }
 #entryDlg.fx-dialog .fx-banner .fx-btn { align-self: flex-start; }
-#entryDlg.fx-dialog .fx-banner .fx-btn[hidden] { display: none; }
 body.finance-variant #entryDlg .fx-photos-row .dropzone { min-height: 52px; padding: 12px; font-size: 14px; }
 
 /* Wide windows and phones in landscape: the lines get their own column. */

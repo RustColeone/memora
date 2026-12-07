@@ -53,8 +53,6 @@
     if (isOpen() || document.querySelector('dialog[open]')) return false;
     var body = document.body;
     if (body.classList.contains('privacy-locked') || body.classList.contains('select-mode')) return false;
-    var lightbox = document.getElementById('lightbox');
-    if (lightbox && lightbox.getAttribute('aria-hidden') === 'false') return false;
     // The feed, or the empty page below a short feed.
     if (!target.closest || !(target.closest('main') || target === document.body || target === document.documentElement)) return false;
     if (target.closest('input, textarea, select, [contenteditable="true"]')) return false;

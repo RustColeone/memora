@@ -19,10 +19,13 @@ def create_memo_blueprint(ctx):
 
         variant = ctx.resolve_variant(request)
         payload = request.get_json(force=True, silent=True) or {}
+        if not isinstance(payload, dict):
+            return jsonify({'message': 'Send one entry as a JSON object.'}), 400
+        # Journal inside the lock so the log order matches the order changes applied.
         with ctx.lock:
             result, status = ctx.memos_service.handle_create_memo(payload, variant, ctx.store_for_variant(variant))
-        if status == 201 and isinstance(result, dict):
-            ctx.journal_operation('create', result.get('id'), variant, result)
+            if status == 201 and isinstance(result, dict):
+                ctx.journal_operation('create', result.get('id'), variant, result)
         return jsonify(result), status
 
     @blueprint.route('/api/memos/<memo_id>', methods=['PUT'])
@@ -32,12 +35,14 @@ def create_memo_blueprint(ctx):
 
         variant = ctx.resolve_variant(request)
         updated_data = request.get_json(force=True, silent=True) or {}
+        if not isinstance(updated_data, dict):
+            return jsonify({'message': 'Send the changed fields as a JSON object.'}), 400
         with ctx.lock:
             result, status = ctx.memos_service.handle_update_memo(
                 memo_id, updated_data, variant, ctx.store_for_variant(variant),
-                ctx.image_url_in_use, ctx.upload_service.delete_upload_url)
-        if status == 200:
-            ctx.journal_operation('update', memo_id, variant, updated_data)
+                ctx.upload_url_in_use, ctx.upload_service.delete_upload_url)
+            if status == 200:
+                ctx.journal_operation('update', memo_id, variant, updated_data)
         return jsonify(result), status
 
     @blueprint.route('/api/memos/<memo_id>', methods=['DELETE'])
@@ -50,9 +55,9 @@ def create_memo_blueprint(ctx):
         with ctx.lock:
             result, status = ctx.memos_service.handle_delete_memo(
                 memo_id, permanent, variant, ctx.store_for_variant(variant),
-                ctx.image_url_in_use, ctx.upload_service.delete_upload_url)
-        if status == 200:
-            ctx.journal_operation('delete', memo_id, variant)
+                ctx.upload_url_in_use, ctx.upload_service.delete_upload_url)
+            if status == 200:
+                ctx.journal_operation('delete', memo_id, variant)
         return jsonify(result), status
 
     @blueprint.route('/api/memos/<memo_id>/restore', methods=['POST'])
@@ -63,8 +68,8 @@ def create_memo_blueprint(ctx):
         variant = ctx.resolve_variant(request)
         with ctx.lock:
             result, status = ctx.memos_service.handle_restore_memo(memo_id, variant, ctx.store_for_variant(variant))
-        if status == 200:
-            ctx.journal_operation('update', memo_id, variant, {'deletedAt': None, 'deletedBy': None})
+            if status == 200:
+                ctx.journal_operation('update', memo_id, variant, {'deletedAt': None, 'deletedBy': None})
         return jsonify(result), status
 
     return blueprint

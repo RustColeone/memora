@@ -1,5 +1,7 @@
 package com.laplacengan.memora;
 
+import android.app.Activity;
+
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -34,7 +36,18 @@ public class QrScannerPlugin extends Plugin {
                         Barcode.FORMAT_CODE_128, Barcode.FORMAT_CODE_39, Barcode.FORMAT_PDF417)
                 .enableAutoZoom()
                 .build();
-        GmsBarcodeScanner scanner = GmsBarcodeScanning.getClient(getActivity(), options);
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Memora is not on screen", "SCAN_UNAVAILABLE");
+            return;
+        }
+        GmsBarcodeScanner scanner;
+        try {
+            scanner = GmsBarcodeScanning.getClient(activity, options);
+        } catch (RuntimeException error) {
+            call.reject("The code scanner is unavailable: " + error.getMessage(), "SCAN_UNAVAILABLE");
+            return;
+        }
         pending = call;
         scanner.startScan()
                 .addOnSuccessListener(barcode -> {

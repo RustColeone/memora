@@ -156,9 +156,8 @@ test('reduced motion suppresses legacy transitions and indefinite animation', as
     image.className = 'lazy-img';
     const sync = document.createElement('div');
     sync.className = 'sync-status syncing';
-    const icon = document.createElement('span');
-    icon.id = 'syncIcon';
-    sync.appendChild(icon);
+    sync.innerHTML = '<span id="syncIcon"><span class="sync-dots"><i></i><i></i><i></i></span></span>';
+    const icon = sync.querySelector('.sync-dots i');
     document.body.append(button, image, sync);
     const durations = value => value.split(',').map(part => parseFloat(part) || 0);
     return {
@@ -352,34 +351,6 @@ test('a short, fast phone-sheet flick dismisses below the distance threshold', a
     null,
     { timeout: 3000 },
   );
-});
-
-test('pressed lightbox navigation retains its vertical centering transform', async ({ page }) => {
-  await bootMemo(page);
-  await page.evaluate(() => {
-    const surface = document.createElement('div');
-    surface.style.cssText = 'position:fixed;inset:0;z-index:9999';
-    const button = document.createElement('button');
-    button.id = 'motionTestLbPrev';
-    button.className = 'lbbtn lbprev';
-    button.textContent = 'Previous';
-    surface.appendChild(button);
-    document.body.appendChild(surface);
-  });
-  const button = page.locator('#motionTestLbPrev');
-  const box = await button.boundingBox();
-  const normalY = await button.evaluate(element => new DOMMatrix(getComputedStyle(element).transform).m42);
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.waitForTimeout(150);
-  const pressed = await button.evaluate(element => {
-    const style = getComputedStyle(element);
-    const matrix = new DOMMatrix(style.transform);
-    return { y: matrix.m42, scale: parseFloat(style.scale) || 1 };
-  });
-  await page.mouse.up();
-  expect(Math.abs(pressed.y - normalY)).toBeLessThanOrEqual(1);
-  expect(pressed.scale).toBeLessThan(1);
 });
 
 test('lazy image hydration prunes detached observer targets', async ({ page }) => {

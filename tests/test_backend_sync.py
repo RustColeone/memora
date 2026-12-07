@@ -19,10 +19,6 @@ from flask import Flask
 
 from api import create_memo_blueprint, create_operations_blueprint
 from backend_context import BackendContext
-
-# No startup chat summarizer in tests: it would call a real provider once the
-# day rolls over, and its thread races tests that drive the push path directly.
-BackendContext._start_background_summarization = lambda self: None
 from services.agent import MemoAgentTools, run_agent, AGENT_SYSTEM_PROMPT
 from services.db_converter import export_to_bundle, export_to_zip, import_from_zip
 from services.db import Database
@@ -435,9 +431,6 @@ def test_crud_writes_one_entry():
         app = Flask(__name__)
         app.register_blueprint(create_memo_blueprint(ctx))
         client = app.test_client()
-        def no_full_rewrite(*_a, **_k):
-            raise AssertionError("save_all must not run for a single-entry change")
-        ctx.memo_store.save_all = no_full_rewrite
         resp = client.post("/api/memos", json={"description": "one row", "category": "c", "tags": []})
         check(resp.status_code == 201, "create writes one row")
         new_id = resp.get_json()["id"]

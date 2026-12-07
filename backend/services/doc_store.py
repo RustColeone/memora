@@ -8,7 +8,7 @@ whose entries (events / todos / projects / habits) don't fit the memo schema.
 
 It exposes the same variant-agnostic interface MemoStore does
 (get_all / get_one / upsert / update_fields / soft_delete / hard_delete /
-restore / save_all), so backend_context can dispatch to either store by
+restore), so backend_context can dispatch to either store by
 variant without special-casing call sites. The `variant` argument is accepted
 for interface parity but ignored — the table itself is the partition.
 """
@@ -156,13 +156,3 @@ class DocStore:
             [now, entry_id],
         )
         return self.get_one(entry_id)
-
-    def save_all(self, entries: List[Dict], variant: str = None):
-        """Replace-all upsert: upsert everything in *entries*, hard-delete rows
-        that no longer appear."""
-        incoming_ids = {e["id"] for e in entries if e.get("id")}
-        existing_ids = {r["id"] for r in self._db.fetchall(f"SELECT id FROM {self._table}")}
-        for removed_id in existing_ids - incoming_ids:
-            self.hard_delete(removed_id)
-        for entry in entries:
-            self.upsert(entry)

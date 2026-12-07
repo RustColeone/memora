@@ -34,7 +34,7 @@ test('pull applies a batch once, leaves an empty pull untouched, and preserves p
     const afterEmpty = __state.renders;
     q.queue.push({ type: 'create', entryId: 'pending', data: { description: 'Local' }, timestamp: 2000, synced: false });
     __state.entries.push({ id: 'pending', description: 'Local' });
-    await q.applySnapshot({ snapshotId: 30, entries: [{ id: 'snapshot' }] });
+    await q.applyPull({ needsFullSync: true, snapshot: { snapshotId: 30, entries: [{ id: 'snapshot' }] }, operations: [] }, q.context());
     return { batch, afterEmpty, ids: __state.entries.map(e => e.id) };
   });
   expect(result).toEqual({ batch: { renders: 1, saves: 1, count: 20 }, afterEmpty: 1, ids: ['snapshot', 'pending'] });

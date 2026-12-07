@@ -13,4 +13,20 @@
 .sync-details dl {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}.sync-details dd {margin:0;text-align:end;overflow-wrap:anywhere}
 .sync-details .actions {flex-wrap:wrap}.sync-details button {min-height:44px}.sync-details .muted {font-size:13px}
 .sync-save-error {color:var(--danger)!important}
-@media(prefers-reduced-motion:reduce) {.sync-status.syncing #syncIcon {animation:none}}
+@media(prefers-reduced-motion:reduce) {.sync-status.syncing .sync-dots i {animation:none;opacity:.8}}
+/* Cards from agents waiting for a tap (memo-chats.js reflectPending): a small
+   count on the Discover tab and on the chat row. */
+.primary-nav a[data-view=discover] {position:relative}
+.nav-badge {position:absolute;top:3px;right:calc(50% - 22px);min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--accent);color:var(--primary-dark,#241a08);font-size:10px;font-weight:700;line-height:16px;text-align:center}
+@media(min-width:1101px) {.nav-badge {position:static;margin-left:2px}}
+@media(orientation:landscape) and (max-height:500px) {.nav-badge {position:static;margin-left:2px}}
+.chat-row-badge {min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--accent);color:var(--primary-dark,#241a08);font-size:11px;font-weight:700;line-height:20px;text-align:center;align-self:center}
+.chat-row-waiting .chat-row-sub {color:var(--accent)}
+/* "3 proposals from Mail helper · Review" above the page (memo-chats.js renderBanner) */
+.proposal-banner {display:flex;align-items:center;gap:4px;margin:8px 12px 0;padding:4px 4px 4px 6px;border:1px solid color-mix(in srgb,var(--accent) 45%,var(--border));border-radius:14px;background:color-mix(in srgb,var(--accent) 10%,var(--card))}
+.proposal-banner-open {flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:44px;padding:4px 6px;border:0;background:transparent;color:var(--text);font:inherit;font-size:14px;text-align:start;cursor:pointer}
+.proposal-banner-open .chat-av {flex:none;width:30px;height:30px;font-size:13px}
+.proposal-banner-text {flex:1;min-width:0;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.3}
+.proposal-banner-go {flex:none;color:var(--accent);font-weight:650}
+.proposal-banner-close {flex:none;width:40px;min-height:40px;padding:0;border:0;background:transparent;color:var(--muted);font-size:20px;line-height:1;cursor:pointer}
+@media(min-width:900px) {.proposal-banner {max-width:860px;margin:10px auto 0}}

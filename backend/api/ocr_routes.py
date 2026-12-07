@@ -13,6 +13,7 @@ import threading
 
 from flask import Blueprint, jsonify, request
 
+from services.upload_paths import upload_url_to_path
 from services.upload_request import parse_upload_file_from_request
 
 
@@ -60,7 +61,7 @@ def create_ocr_blueprint(ctx, app):
                 # ocr_enabled defaults to True for deepseek, user-settable otherwise
                 ocr_enabled = True if is_deepseek else bool(llm_cfg.get('ocr_enabled', False))
                 if ocr_enabled and getattr(ctx, 'ocr_reader', None):
-                    abs_paths = [os.path.join(ctx.base_dir, p.lstrip('/')) for p in file_paths]
+                    abs_paths = [p for p in (upload_url_to_path(u, ctx.upload_folder) for u in file_paths) if p]
                     ocr_texts = ctx.ocr_reader.extract_texts(abs_paths)
             except Exception:
                 ocr_texts = {}
@@ -70,6 +71,7 @@ def create_ocr_blueprint(ctx, app):
                 user_message='',
                 variant=variant,
                 base_dir=ctx.base_dir,
+                upload_folder=ctx.upload_folder,
                 ocr_texts=ocr_texts,
             )
 
@@ -138,7 +140,7 @@ def create_ocr_blueprint(ctx, app):
                     url = parsed.path  # e.g. /uploads/2025-11-27/file.pdf
                 except Exception:
                     pass
-            if url.startswith('/uploads/') and url not in uploaded_urls:
+            if upload_url_to_path(url, ctx.upload_folder) and url not in uploaded_urls:
                 uploaded_urls.append(url)
 
         if not uploaded_urls:

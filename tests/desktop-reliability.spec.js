@@ -93,6 +93,31 @@ test('a lost key never wipes the data: the app opens locked, the file is untouch
   await app.close();
 });
 
+test('a key that cannot be unsealed right now is a "try again", never a missing key: nothing is set aside or replaced', async () => {
+  const profile = profileDir();
+  let { app, page } = await launch(profile);
+  await page.evaluate(async (m) => { window.MemoStateDb.saveEntries([m], 'default'); await window.MemoStateDb.flush(); }, memo('seal1', 'Survives a failed unseal'));
+  await app.close();
+  const keyFile = path.join(profile, 'MemoraData', 'secrets', 'db-passphrase');
+  const sealed = fs.readFileSync(keyFile, 'utf8');
+  // Stands in for DPAPI failing (PowerShell blocked or timing out): the file is there, unsealing fails.
+  fs.writeFileSync(keyFile, 'dpapi:AAAA', 'utf8');
+  const before = hashFiles(dbFiles(profile));
+  ({ app, page } = await launch(profile));
+  const state = await page.evaluate(() => ({ engine: window.MemoStateDb.storage.engine(), reason: window.MemoStateDb.storage.info().reason || '' }));
+  expect(state.engine).toBe('unavailable');
+  expect(state.reason).toContain('try again');
+  await page.waitForTimeout(1500);
+  await app.close();
+  expect(fs.readFileSync(keyFile, 'utf8')).toBe('dpapi:AAAA');
+  expect(hashFiles(dbFiles(profile))).toBe(before);
+  fs.writeFileSync(keyFile, sealed, 'utf8');
+  ({ app, page } = await launch(profile));
+  const back = await page.evaluate(() => ({ engine: window.MemoStateDb.storage.engine(), text: (window.MemoStateDb.loadEntries('default').find(e => e.id === 'seal1') || {}).description }));
+  expect(back).toEqual({ engine: 'native', text: 'Survives a failed unseal' });
+  await app.close();
+});
+
 test('a second copy of the app hands over to the first instead of opening the database twice', async () => {
   const profile = profileDir();
   const { app, page } = await launch(profile);
@@ -201,7 +226,7 @@ test.describe('the built-in sync server', () => {
   test.skip(!fs.existsSync(SERVER_EXE), 'npm run build:server first');
 
   async function turnOn(page) {
-    await page.evaluate(() => document.getElementById('settingsDlg').showModal());
+    await page.evaluate(() => { document.getElementById('settingsDlg').showModal(); document.getElementById('desktopServerSection').classList.remove('collapsed'); });
     await page.locator('#desktopServerToggle').check();
     await expect(page.locator('#desktopServerSection')).toContainText('Sync server is on', { timeout: 60000 });
     return page.evaluate(() => window.MemoDesktopSync.info());
@@ -213,6 +238,40 @@ test.describe('the built-in sync server', () => {
     expect(await portBusy(info.port)).toBe(true);
     await app.close();
     await expect.poll(() => portBusy(info.port), { timeout: 15000 }).toBe(false);
+  });
+
+  // On Windows the server already dies with Electron (Node puts children in a
+  // kill-on-close job); on macOS and Linux it would not. Either way a server
+  // recorded in memora-server.pid that is still running is stopped at launch,
+  // and only if it really is memora-server.
+  test('a server left running by a crashed app is stopped at the next launch, so the port stays the same', async () => {
+    const profile = profileDir();
+    const pidFile = path.join(profile, 'memora-server.pid');
+    const alive = pid => { try { process.kill(pid, 0); return true; } catch (_e) { return false; } };
+    // A recorded pid that is some other program is left alone.
+    const other = spawn('ping', ['-n', '60', '127.0.0.1'], { detached: true, stdio: 'ignore' });
+    fs.writeFileSync(pidFile, JSON.stringify({ pid: other.pid, image: 'memora-server.exe' }));
+    let { app, page } = await launch(profile);
+    expect(alive(other.pid)).toBe(true);
+    expect(fs.existsSync(pidFile)).toBe(false);
+    await app.close();
+    try { execFileSync('taskkill', ['/pid', String(other.pid), '/F'], { stdio: 'ignore' }); } catch (_e) {}
+    // An orphaned memora-server on the port the app uses is stopped.
+    const stale = spawn(SERVER_EXE, ['--host', '127.0.0.1', '--port', '5050', '--base-dir', path.join(profile, 'stale-server')],
+      { detached: true, stdio: 'ignore', env: Object.assign({}, process.env, { MEMO_SYNC_PASSWORD: 'stale-pass' }) });
+    await expect.poll(() => portBusy(5050), { timeout: 30000 }).toBe(true);
+    fs.writeFileSync(pidFile, JSON.stringify({ pid: stale.pid, image: 'memora-server.exe' }));
+    try {
+      ({ app, page } = await launch(profile));
+      await expect.poll(() => alive(stale.pid), { timeout: 15000 }).toBe(false);
+      const info = await turnOn(page);
+      expect(info.port).toBe(5050);
+      expect(JSON.parse(fs.readFileSync(pidFile, 'utf8')).pid).not.toBe(stale.pid);
+      await app.close();
+      await expect.poll(() => fs.existsSync(pidFile), { timeout: 15000 }).toBe(false);
+    } finally {
+      try { execFileSync('taskkill', ['/pid', String(stale.pid), '/T', '/F'], { stdio: 'ignore' }); } catch (_e) {}
+    }
   });
 
   test('when the server dies, writes wait in the queue and reach it once it is back, with its earlier data intact', async () => {

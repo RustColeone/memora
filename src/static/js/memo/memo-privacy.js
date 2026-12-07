@@ -39,9 +39,12 @@
   function el(id) { return document.getElementById(id); }
   function VARIANTS() { return ['memo', 'finance', 'planner']; }
 
+  // The variant whose data is showing. MEMO_VARIANT is it on every page and
+  // in the single-page shell (where MemoCore only knows memo/finance and
+  // still answers 'default' or 'finance' while Planner is open).
   function activeVariantId() {
     var v = 'default';
-    try { v = (core() && core().getVariant && core().getVariant()) || global.MEMO_VARIANT || localStorage.getItem('memo_variant') || 'default'; } catch (_e) {}
+    try { v = global.MEMO_VARIANT || (core() && core().getVariant && core().getVariant()) || localStorage.getItem('memo_variant') || 'default'; } catch (_e) {}
     return (v || 'default').toLowerCase();
   }
   // App variant id -> privacy key ('default' page is the memo variant).

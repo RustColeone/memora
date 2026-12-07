@@ -1,5 +1,6 @@
 package com.laplacengan.memora;
 
+import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
@@ -69,7 +70,13 @@ public class ClipboardImagePlugin extends Plugin {
             call.reject("Could not prepare the clipboard cache");
             return;
         }
-        File image = new File(shareDir, "memo_clipboard_image." + extension);
+        // One clipboard image at a time: the previous one (perhaps another
+        // extension) goes, and old pending shares are pruned too.
+        File[] previous = shareDir.listFiles((dir, name) -> name.startsWith(ShareReceiverPlugin.CLIPBOARD_PREFIX));
+        if (previous != null) for (File old : previous) //noinspection ResultOfMethodCallIgnored
+            old.delete();
+        ShareReceiverPlugin.pruneStaleShares(shareDir);
+        File image = new File(shareDir, ShareReceiverPlugin.CLIPBOARD_PREFIX + extension);
         try (FileOutputStream stream = new FileOutputStream(image)) {
             stream.write(bytes);
         } catch (Exception error) {
@@ -86,7 +93,12 @@ public class ClipboardImagePlugin extends Plugin {
             return;
         }
 
-        getActivity().runOnUiThread(() -> {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Memora is not on screen");
+            return;
+        }
+        activity.runOnUiThread(() -> {
             try {
                 ClipDescription description = new ClipDescription("Memo image", new String[] { mime });
                 ClipData clip = new ClipData(description, new ClipData.Item(uri));
@@ -109,7 +121,12 @@ public class ClipboardImagePlugin extends Plugin {
         String text = call.getString("text");
         if (text == null) { call.reject("No text was provided"); return; }
         long clearAfter = Math.max(5000, Math.min(600000, call.getLong("clearAfterMs", 60000L)));
-        getActivity().runOnUiThread(() -> {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Memora is not on screen");
+            return;
+        }
+        activity.runOnUiThread(() -> {
             try {
                 ClipboardManager manager = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
                 ClipData clip = ClipData.newPlainText("Memora Vault", text);

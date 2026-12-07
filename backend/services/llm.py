@@ -9,6 +9,7 @@ import base64
 from typing import Dict, List, Optional, Any
 
 from services import claude_llm
+from services.upload_paths import upload_url_to_path
 
 # Optional LLM provider SDKs
 try:
@@ -129,6 +130,7 @@ class LLMService:
         variant: str = 'default',
         base_dir: str = '.',
         ocr_texts: Optional[Dict[str, str]] = None,
+        upload_folder: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Analyze uploaded files and generate entry metadata
@@ -152,9 +154,9 @@ class LLMService:
         # Prepare file data for vision analysis
         file_data = []
         for file_path in file_paths:
-            # Convert relative path to absolute
-            abs_path = os.path.join(base_dir, file_path.lstrip('/'))
-            if os.path.exists(abs_path):
+            # Only files inside the uploads folder (the URL comes from the client)
+            abs_path = upload_url_to_path(file_path, upload_folder or os.path.join(base_dir, 'uploads'))
+            if abs_path and os.path.exists(abs_path):
                 file_data.append({
                     'path': abs_path,
                     'url': file_path,

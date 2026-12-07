@@ -8,6 +8,17 @@
 {% include 'partials/head.html' %}
 
 <body>
+    <!-- Privacy boot guard: if Finance is Level 3, cover the screen before first
+         paint so locked content never flashes (same as index.html). -->
+    <script>
+        (function () {
+            try {
+                var levels = JSON.parse(localStorage.getItem('memo_privacy_boot_v1') || '{}');
+                if (Number(levels.finance) === 3) document.documentElement.classList.add('privacy-boot-pending', 'privacy-boot-locked');
+            } catch (_e) {}
+        })();
+    </script>
+    {% include 'partials/privacy-lock.html' %}
     <header>
         <div class="bar">
             <div class="brand-dropdown">

@@ -14,11 +14,13 @@
     const db = global.MemoStateDb, draft = global.MemoCore?.captureDraft?.();
     if (restoring || !draft || !db?.ready()) return pending;
     const variant = global.MEMO_VARIANT, epoch = ++generation;
+    const written = new Map();   // files whose blob this save wrote: file -> path
     async function media(item) {
       const copy = { ...item }; delete copy.file;
       if (item.file) {
         if (!files.has(item.file)) {
           const path = 'drafts/' + global.MemoContracts.createId();
+          written.set(item.file, path);
           files.set(item.file, db.writeBlob(path, item.file).then(() => path).catch(error => {
             files.delete(item.file); throw error;
           }));
@@ -34,9 +36,20 @@
       return copy;
     }
     pending = pending.then(async () => {
+      // A newer save (or clear) already replaced this one: write nothing.
+      if (epoch !== generation) return;
       draft.images = await Promise.all(draft.images.map(media));
       draft.files = await Promise.all(draft.files.map(media));
-      if (epoch !== generation) return;
+      if (epoch !== generation) {
+        // Superseded while its files were writing. Saves run one at a time,
+        // so the newer one has not started: drop the blobs only this save
+        // wrote, and the newer save writes again any file it still has.
+        for (const [file, path] of written) {
+          if (files.get(file)) files.delete(file);
+          await db.deleteBlob(path).catch(() => {});
+        }
+        return;
+      }
       const previous = db.getItem(key(variant));
       db.setItem(key(variant), draft);
       await db.flush();

@@ -3,7 +3,6 @@ services/memo_store.py — SQLite CRUD for memos and finance_entries tables.
 
 Provides a variant-agnostic interface matching backend_context.py conventions:
   store.get_all(variant)           → List[dict]
-  store.save_all(entries, variant) → None (replace-all; preserves row order)
   store.upsert(entry, variant)     → dict
   store.get_one(entry_id, variant) → Optional[dict]
   store.update_fields(entry_id, fields, variant) → Optional[dict]
@@ -379,22 +378,3 @@ class MemoStore:
         if variant == "finance":
             return self.restore_finance(entry_id)
         return self.restore_memo(entry_id)
-
-    def save_all(self, entries: List[Dict], variant: str):
-        """Replace-all upsert: adds/updates entries in the list, hard-deletes
-        rows that no longer appear (used by MemosService which mutates + saves
-        the entire list).
-        """
-        incoming_ids = {e["id"] for e in entries if e.get("id")}
-        if variant == "finance":
-            existing_ids = {r["id"] for r in self._db.fetchall("SELECT id FROM finance_entries")}
-            for removed_id in existing_ids - incoming_ids:
-                self.hard_delete_finance(removed_id)
-            for entry in entries:
-                self.upsert_finance_entry(entry)
-        else:
-            existing_ids = {r["id"] for r in self._db.fetchall("SELECT id FROM memos")}
-            for removed_id in existing_ids - incoming_ids:
-                self.hard_delete_memo(removed_id)
-            for entry in entries:
-                self.upsert_memo(entry)

@@ -217,6 +217,12 @@
       const fullScope = includeVariant.default && includeVariant.finance && includeVariant.planner
         && fromMs == null && toMs == null;
       const fullLibrary = fullScope && missingReferencedBlobs.length === 0;
+      // A scoped set says so in every part and in the manifest, so a restore
+      // never treats it as the whole library (it may only Merge).
+      const scope = fullScope ? null : {
+        variants: Object.keys(includeVariant).filter(v => includeVariant[v]),
+        from: fromMs != null ? fromEl.value : null, to: toMs != null ? toEl.value : null,
+      };
       const counts = { memos: 0, finance: 0, planner: 0 };
       items.forEach(it => { counts[it.variant === 'default' ? 'memos' : it.variant]++; });
       const partRecords = [];
@@ -228,7 +234,7 @@
         const sub = {
           version: 1,
           exported_at: createdAt,
-          backup_set: { id: backupId, part: p + 1, parts: total },
+          backup_set: scope ? { id: backupId, part: p + 1, parts: total, scope } : { id: backupId, part: p + 1, parts: total },
           memos: [], finance: [], planner: []
         };
         // App-wide document collections (the Vault, still encrypted) ride in the first part.
@@ -276,6 +282,7 @@
         id: backupId,
         created_at: createdAt,
         full_library: fullLibrary,
+        ...(scope ? { scope } : {}),
         counts,
         missing_blobs: Array.from(new Set(missingReferencedBlobs)),
         parts: partRecords,
@@ -386,10 +393,17 @@
         const selection = await MemoBackup.preflightBackupSetSelection(selected, JSZip);
         const files = selection.dataFiles;
         if (!files.length) throw new Error('No backup data parts were selected');
-        const mode = await window.MemoShell.choose(translate('How would you like to restore this backup?'), {
-          okLabel: translate('Replace'), okValue: 'replace', secondaryLabel: translate('Merge'), secondaryValue: 'merge',
-          cancelLabel: translate('cancel'), title: translate('Restore backup')
-        });
+        // Replace deletes everything that is not in the backup, so it is only
+        // offered for a complete backup of the whole library.
+        const mode = selection.mergeOnly
+          ? (await window.MemoShell.confirm(translate(selection.mergeOnly === 'incomplete'
+              ? 'Not every part of this backup set is selected, so it can only be merged: entries are added or updated, and nothing on this device is deleted.'
+              : 'This backup does not hold your whole library (it was limited to some pages or dates, or files were missing when it was made), so it can only be merged: entries are added or updated, and nothing on this device is deleted.'),
+            { okLabel: translate('Merge'), cancelLabel: translate('cancel'), title: translate('Restore backup') }) ? 'merge' : null)
+          : await window.MemoShell.choose(translate('How would you like to restore this backup?'), {
+            okLabel: translate('Replace'), okValue: 'replace', secondaryLabel: translate('Merge'), secondaryValue: 'merge',
+            cancelLabel: translate('cancel'), title: translate('Restore backup')
+          });
         if (!mode) { showStatus(importExportStatus, translate('Restore cancelled. Your data is unchanged.'), 'info'); return; }
         if (getMode() === 'server') {
           const form = new FormData();
@@ -428,6 +442,7 @@
             if (!Object.keys(bundle).some(key => ['memos', 'finance', 'planner'].includes(key))) throw new Error('No supported records were found in this backup');
           }
           validateRecords(bundle);
+          if (mode === 'replace' && bundle.backup_set?.scope) throw new Error('A partial backup can only be merged');
           if (selection.manifest) {
             const set = bundle.backup_set;
             if (set?.id !== selection.manifest.id || set.part !== selection.manifest.parts[index].part || set.parts !== files.length)
